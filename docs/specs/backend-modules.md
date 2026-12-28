@@ -1,64 +1,287 @@
 # backend-modules 工作 Spec
 
-> 修订记录（2026-12-28）：修正过期/错误引用与口径——§2 表设计交叉引用与 exports 410 时机、§4 阶段范围与 TC 验收、§5.2 路径精确化、§6 G-01/G-03/G-05/G-11、R-01/R-06，与设计第 5/6/7/8 章及现有代码核对一致。
+> 修订记录（2026-12-28，本版）：按已裁决口径与跨智能体答复（`docs/decisions/answers/{backend-modules,kernel-domain,db-migration,frontend-dev,qa-verify,docs-acceptance}.md`，下称"答案"）正式落盘并复核——B1–B5、G-01～G-11 改为"已裁决（2026-12-28）/已确认"；冻结 HTTP 路径/DTO/字段/错误码/权限口径/410 批次/旧 reset 与 deactivate 语义/测试库与切库时序（P1 仍连旧库 `argument_annotator`，P2/P3 切 `argument_annotator_v2`）；同步 kernel 最终口径（`TaskAccessPort.resolveTaskDocumentId` + `check`、`AccessDecision.taskStatus`、`WorkflowPort.resetToDraft`、账号级 `assertCanManageTask/assertCanExport`、`GONE_USE_VERSIONED_ANNOTATION_API` 第 60 码）与旧 `audit_logs`/deactivate 改造同批约束；已完整复核编号、引用、依赖、里程碑与验收标准。
+> 修订记录（2026-12-28，前版）：修正过期/错误引用与口径——§2 表设计交叉引用与 exports 410 时机、§4 阶段范围与 TC 验收、§5.2 路径精确化、§6 G-01/G-03/G-05/G-11、R-01/R-06，与设计第 5/6/7/8 章及现有代码核对一致。
 
-> 角色：`backend-modules`（后端业务模块助手）。依据：设计文档 v1.0 `final_doc_text.txt`（下称"设计"）§3.2–3.4、§3.6、§4 ADR-01/02/03/04/05/08、§5.1、§6.1–6.9、§7.3、§8.1、§8.3；用例 UC-01～UC-18、需求冲突与默认口径（D-01～D-12、Q-01～Q-06）；现状 `server/` 代码。
-> 说明：本文件为分期实施与验收依据；接口路径、方法名、bizCode、DTO 字段均逐字取自设计，设计未给出的标"待确认"，不自行发明。
+> 角色：`backend-modules`（后端业务模块助手）。依据：设计文档 v1.1 `final_doc_text.txt`（下称"设计"，行号 `D:n`）§3.2–3.4、§3.6、§4 ADR-01/02/03/04/05/08、§5.1、§6.1–6.9、§7.3、§8.1、§8.3；用例 UC-01～UC-18；已裁决口径（2026-12-28）与六份答案；现状 `server/` 代码。
+> 状态：契约与默认口径已按"已裁决（2026-12-28）"冻结；实现以本文件与答案为准，设计未回写项由 docs 登记（答案 BE-Q6、KD-Q5）。本文件标"已裁决/已确认"的条目不再待确认。
 
 ## 1. 角色与职责边界
 
 ### 1.1 负责范围
 - `server/modules/guide/`：`GuideService`（`importVersion` / `publish` / `upsertElementType` / `disable`）、`GuideQueryPort`（`getVersionWithTypes` / `findPublishedVersion`）、`GuidelineRepo`。
-- `server/modules/task/`：`DocumentService`（`importDocument` / `correctReason` / `findByHash`）、`AssignmentPolicy.checkExclusive`、`WorkflowPort.apply`、`TaskAccessPort.check`、`TaskDocumentQueryPort`（`getTaskDocument` / `lockTaskDocument` / `switchActivePropositionSet` / `switchActiveRelationSet` / `listSubmittedVersionIds`）、`TaskDocumentRepo` / `TaskMemberRepo`。
+- `server/modules/task/`：`DocumentService`（`importDocument` / `correctReason` / `findByHash`）、`AssignmentPolicy.checkExclusive`、`WorkflowPort.apply` 与 `WorkflowPort.resetToDraft`、`TaskAccessPort`（`check` + `resolveTaskDocumentId`）、`TaskDocumentQueryPort`（`getTaskDocument` / `lockTaskDocument` / `switchActivePropositionSet` / `switchActiveRelationSet` / `listSubmittedVersionIds`）、`TaskDocumentRepo` / `TaskMemberRepo`。
 - `server/modules/annotation/`：`AnnotationService`（`getPropositionVersion` / `savePropositionDraft` / `finalizePropositionVersion` / `getRelationVersion` / `saveRelationDraft` / `submitRelationVersion` / `saveAnnotationDiagram`）、`AnnotationQueryPort`、`AnnotationReadPort`、`AnnotationResultPort`（6 个写方法，内部 `FinalSetBuilder` 实现）、`AnnotationRepo` 族。
 - `server/modules/adjudication/`：`AdjudicationService`（`getRelationWorkspace` / `saveRelationDecisions` / `submitRelationAdjudication` / `revisePropositionSet` / `saveWorkbenchDiagram` + `getPropositionWorkspace` / `savePropositionDecisions` / `submitPropositionAdjudication` / `reopenPersonalFinalization`）、`ExpertReferralService`、`PendingBlockChecker.collect`、`AdjudicationRepo` / `AdjudicationItemRepo`。
 - `server/modules/export/`：`ExportService`（`export` / `listExports` / `download`）、`ResultQueryService.getFinalResult`、`ExportRepo`。
 - `server/modules/teaching/`：`TeachingService`（P4，UC-16～18），只读写 `teaching_*`。
-- 路由挂载与旧接口过渡：`server/app.js` 挂载、`server/routes/*.js` 的薄控制器化/410 过渡；`server/utils/finalVersion.js` 仅在 P3 随旧裁定路由一并删除。
+- 装配与旧接口过渡：`server/container.js`（新增，唯一装配点）、`server/app.js`（`createApp(deps?)` 工厂）、`server/db.js`（1 行默认库名）、`server/.env.example` 示例、`server/routes/*.js` 的薄控制器化/410 过渡与旧 `audit_logs`/deactivate 改造；`server/utils/finalVersion.js` P3 随旧裁定路由删除；`server/utils/response.js` P3 引用清零后删除；`server/utils/extract.js` 保留供 documents 模块调用。
 
 ### 1.2 模块内部分层（ADR-02）
-- `api/`：取参、鉴权中间件、调本模块 service、用 kernel/http `send(res, ServiceResult, traceId)` 映射；**不写 SQL、不开事务、不判业务**。
+- `api/`：取参、鉴权中间件、调本模块 service、用 kernel/http `send(res, resultOrError, req.traceId)` 映射；**不写 SQL、不开事务、不判业务**。
 - `service/`：编排、`withTransaction(fn)`、调端口与共享 domain；返回 `ServiceResult<T>`。
 - `repo/`：唯一 SQL 位置，只接收 `tx/conn`，不 commit/rollback、不返回业务码，只访问本模块拥有的表（表归属见设计表 3-1、附录 A）。
 - `index.js`：仅导出本模块端口给其他模块；跨模块禁止 import 对方 repo、禁止直接读写对方表（依赖边 E-01～E-11、E-31～E-37）。
 - 不设 `/api/v1` 前缀（沿用现有根路径）；不迁 Spring Boot、不拆微服务（ADR-01）。
 
 ### 1.3 明确不碰
-- 不改 `database/`（含 `schema.sql`、DDL、迁移脚本、种子数据）；不改 `frontend/`；不改 `server/domain/`、`server/kernel/`（含 `kernel/identity`、`kernel/audit`、`kernel/snapshot`、`kernel/tx`、`kernel/http`、`kernel/files`、`kernel/notify`）；不改 `docs/`（除本 spec）；不执行 git 命令（由主 Agent 统一提交）。
+- 不改 `database/`（含 `schema_v2.sql`、`schema.sql`、DDL、迁移脚本、夹具、种子数据）；不改 `frontend/`；不改 `server/domain/`、`server/kernel/`（含 `kernel/identity`、`kernel/audit`、`kernel/snapshot`、`kernel/tx`、`kernel/http`）；不改 `docs/`（除本 spec 与本角色 plan）；不执行 git 命令（由主 Agent 统一提交）。
 - 不在路由/服务中复制领域规则：命题重叠与映射用 `domain/proposition`（`OverlapPolicy`、`PropositionMappingPolicy`、`CharRange`），关系校验/判重/嵌套/J-M 用 `domain/relation`（`RelationValidator.validate`、`RelationKeyPolicy`），图示与角色用 `domain/diagram`（`DiagramConsistencyChecker.check` / `deriveRoles`），差异度用 `domain/granularity`（`computePropositionGranularity` / `computeRelationStructureGranularity`）。
-- 不实现权限/审计/幂等/快照/事务/响应信封等公共能力本体，只按接口调用。
+- 不实现权限/审计/幂等/快照/事务/响应信封等公共能力本体，只按接口调用；`kernel/files`、`kernel/notify` 本期不实现（默认口径，文档解析沿用现有 `unpdf/mammoth/multer`）。
 
-## 2. 现状接口与目标模块映射
+## 2. 现状接口与目标模块映射（已裁决，2026-12-28）
 
 现状：`server/app.js` 挂载 10 个路由（auth/users/labels/tasks/annotations/adjudications/documents/exports/teaching/admin），路由内直连 `pool`、直接 `UPDATE tasks`（`tasks.js:546/633/743/836`、`annotations.js:250`、`adjudications.js:125`、`documents.js:64`）。
 
-| 旧文件（现状端点） | 目标模块 | P1/P2 过渡与新增端点 |
+| 旧文件（现状端点） | 目标模块 | 冻结过渡/新增端点与口径（已裁决 2026-12-28） |
 | --- | --- | --- |
-| `auth.js`：POST /auth/login、/auth/logout、GET /auth/me、POST /auth/register | kernel+auth（保留） | 不迁入六模块；沿用现有挂载。是否切统一信封/新 bizCode 待确认（§6.1） |
-| `users.js`：GET /users、PUT /users/me、PUT /users/me/password、POST /users/me/deactivate | kernel+users（保留） | 保留；`me/deactivate` 现直接删 `exports/adjudications/annotation_versions/task_assignees/task_adjudicators`（users.js:139-205），与"不物理删结果表"冲突，归属与改法待确认 |
-| `labels.js`：GET /labels；POST /labels、DELETE /labels/:code | guide | GET 只读过渡（读 v1.2 已发布类型，数据形态沿用旧 `{primary, secondary, primaryCatalog, secondaryCatalog}` 还是 `GuidelineTypesDTO` 待确认）；POST/DELETE → 410 `GONE_LABELS_MANAGED_BY_GUIDE`；新增 POST /guides、POST /guides/:versionId/publish、PATCH /guides/:versionId/element-types/:typeId、POST /guides/:versionId/disable |
-| `tasks.js`：GET /tasks、GET /tasks/:id/labels、GET /tasks/my（app.js 另有 /my-tasks 别名）、POST /tasks、PUT /tasks/:id、POST /tasks/:id/reset、PUT /tasks/:id/assignees、PUT /tasks/:id/adjudicators、POST /tasks/bulk-assign、POST /tasks/bulk-adjudicators | task | 任务仅容器 CRUD；POST /tasks 不收 `sourceText`（先入池）；新增 `/tasks/:taskId/documents/:documentId/members`（替换式、硬删除+审计）；4 个任务级分配接口 P2 起 410 `GONE_TASK_LEVEL_ASSIGNMENT`；`/reset` 仅 `DRAFT`/`PENDING_ANNOTATION` 且无 FROZEN/SUBMITTED/裁定/导出数据，不物理删结果表 |
-| `annotations.js`：GET/PUT /tasks/:id/annotations、POST /tasks/:id/annotations/submit、GET /tasks/:id/final、GET /tasks/:id/review | annotation | 拆为 `…/proposition-versions/current`（GET/PUT）+ `…/finalize`（POST）、`…/relation-versions/current`（GET/PUT）+ `…/relation-versions/submit`（POST）、并排数据 `…/review`；结果查阅 `/tasks/:taskId/documents/:documentId/result` 归 export `ResultQueryService.getFinalResult`；旧路径 P2 起 410（旧 annotations 的 410 bizCode 设计未指定 → 待确认） |
-| `adjudications.js`：POST /tasks/:id/adjudicate | adjudication | 无适配器；P2 起 410 + `data.replacementEndpoints`；P3 删除路由与 `utils/finalVersion.js`；新端点：`/tasks/:taskId/documents/:documentId/relation-adjudication/{workspace|draft|submit|proposition-revisions|diagram|expert-referrals}`、`…/proposition-adjudication/{workspace|draft|submit|reopen-personal-finalization}`（方法见设计 §6.2 表 6-1） |
-| `documents.js`：POST /documents/parse、POST /documents/extract-reason | task | 解析保留（落 `documents`，`/documents/parse` 返回 `textLengthUtf16` 基准）；`extract-reason` 现直接 `UPDATE tasks`（documents.js:62-67）须改为 `DocumentService` 写 `documents.reason_start/end`；`importDocument` / `correctReason` 的 HTTP 路径设计第 6 章未注册 → 待确认 |
-| `exports.js`：POST /exports；app.js:32 静态 `/exports` | export | POST /exports 下线 410 `GONE_USE_TASK_EXPORT_API`（handler 先就绪，实际启用随 P3 新导出端点同批上线，见 §4）；移除静态目录；新增 POST/GET `/tasks/:taskId/exports`、GET `/exports/:exportId/download`（受控下载） |
-| `teaching.js`：GET /teaching/practice、POST /teaching/practice | teaching | P4 迁 `teaching_*` 独立表、加 teacher/student 角色与 `class_id` 校验；新教学端点/DTO 设计未注册 → 待确认 |
-| `admin.js`：GET /admin/users、PUT /admin/users/:id/creator、GET /admin/audit-logs、POST /admin/users/:id/deactivate | kernel+admin（保留） | 新增 PUT `/admin/users/:id/can-export`（写 `users.can_export` 并审计 `MEMBER_PERMISSION`），归属 kernel+admin，本模块仅负责挂载/请求适配（待确认） |
+| `auth.js`：POST /auth/login、/auth/logout、GET /auth/me、POST /auth/register | kernel+auth（保留） | 不迁入六模块。`/auth/me` 增 `canExport`（= `can_export===1 \|\| roles` 含 `'creator'`，与 kernel `assertCanExport` 一致）；`POST /auth/login` 的 `data.user`、`PUT /users/me` 的 `data` 同形；`POST /auth/register` 的 `data` 为 `{id, username, displayName, roles:[], teachingRole, canExport:false}`；`canExport` P1/P2 随旧响应追加，P3 随 auth/users/admin 切统一信封；401 由 `authRequired` 统一（P3 起 `AUTH_REQUIRED`/`AUTH_EXPIRED`/`ACCOUNT_DISABLED`） |
+| `users.js`：GET /users、PUT /users/me、PUT /users/me/password、POST /users/me/deactivate | kernel+users（保留） | **已裁决（B5/G-07）**：`POST /users/me/deactivate` 仅 `UPDATE users SET status=0 WHERE id=?`，不物理删任何任务/标注/裁定/导出数据、不改 username；审计 `MEMBER_PERMISSION` / `user.deactivate.self`；管理端 `POST /admin/users/:id/deactivate` 同语义（`user.deactivate`）；管理员不可被注销（422 `VALIDATION_ACTION_NOT_ALLOWED`）；与旧 audit 改造/db 切表同批（v2 无旧表名） |
+| `labels.js`：GET /labels；POST /labels、DELETE /labels/:code | guide | **已裁决（B1）**：`GET /labels` 保留只读、**不 410**，旧四数组形态，数据源改为最新 PUBLISHED v1.2 版本 `annotation_enabled=1` 行（P2 起经 `GuideQueryPort` 读取，不读 `labels` 表）；`POST /labels`、`DELETE /labels/:code` → 410 `GONE_LABELS_MANAGED_BY_GUIDE`（P2 写批，T8 清零后；若 T8 未移除标注页内嵌写按钮则顺延 T19/P4）；新增 `GET /guides`、`GET /guides/:versionId` 与指南 4 写端点（§2.2(c)） |
+| `tasks.js`：GET /tasks、GET /tasks/:id/labels、GET /tasks/my（app.js 另有 `/my-tasks` 别名）、POST /tasks、PUT /tasks/:id、POST /tasks/:id/reset、PUT /tasks/:id/assignees、PUT /tasks/:id/adjudicators、POST /tasks/bulk-assign、POST /tasks/bulk-adjudicators | task | **已裁决（B1/B5）**：任务仅容器；`GET /tasks`、`GET /tasks/:taskId`、`GET /tasks/:taskId/documents/:documentId`、`POST /tasks`（不收 `sourceText`、废止 `{tasks:[...]}` 批量）、`PUT /tasks/:taskId`、`POST /tasks/:taskId/submit`（E01）、`POST /tasks/:taskId/terminate`（E14）、`POST /tasks/:taskId/reset`（收紧语义）、`GET /tasks/my`（含 `/my-tasks` 别名）、`PUT /tasks/:taskId/documents/:documentId/members`（替换式、硬删除 + 清理 DRAFT 个人版本 + 审计）、`GET /tasks/:taskId/labels`（只读保留、不 410、不删）；4 个任务级分配接口 P2 起 410 `GONE_TASK_LEVEL_ASSIGNMENT`；**不新增 `DELETE /tasks/:taskId`**；`reset` 仅 `DRAFT`/`PENDING_ANNOTATION` 且无 FROZEN/SUBMITTED/裁定/导出快照数据，只删配置行，状态回 `DRAFT` 经 `WorkflowPort.resetToDraft`（§2.2(a)/(b)） |
+| `annotations.js`：GET/PUT /tasks/:id/annotations、POST /tasks/:id/annotations/submit、GET /tasks/:id/final、GET /tasks/:id/review | annotation | 新端点：`GET/PUT /tasks/:taskId/documents/:documentId/proposition-versions/current`、`POST …/proposition-versions/finalize`、`GET/PUT …/relation-versions/current`、`POST …/relation-versions/submit`、`PUT …/annotation-diagram`、`GET …/review`（只读保留，§2.2(e)/(f)）；旧写路径 `PUT /tasks/:id/annotations`、`POST /tasks/:id/annotations/submit` → 410 `GONE_USE_VERSIONED_ANNOTATION_API`（**P2 写批**，T8+T10 清零后）；旧读路径 `GET /tasks/:id/annotations`、`GET /tasks/:id/final`、`GET /tasks/:id/review` → 同码 410（**P3 读路径批**：分别 T8+T16、T16、T8+T9 清零后，不早于 P3；P1–P2 保留旧实现旧 DTO） |
+| `adjudications.js`：POST /tasks/:id/adjudicate | adjudication | 无适配器；P2 起 410 `GONE_USE_PHASED_ADJUDICATION` + `data.replacementEndpoints` 10 条（T9/T14 清零后；关系裁定视图 T11 在 P3 接入，旧接口无等价物）；P3 删除路由与 `utils/finalVersion.js`；新端点：`/tasks/:taskId/documents/:documentId/relation-adjudication/{workspace\|draft\|submit\|proposition-revisions\|diagram\|expert-referrals}`、`…/proposition-adjudication/{workspace\|draft\|submit\|reopen-personal-finalization}`（方法见设计 §6.2 表 6-1） |
+| `documents.js`：POST /documents/parse、POST /documents/extract-reason | task | **已裁决（B1）**：`POST /documents/parse` 保留改造（增 `textLengthUtf16`）；新增 `POST /documents`、`GET /documents`、`GET /documents/:documentId`、`PUT /tasks/:taskId/documents/:documentId/reason`（correctReason 最终路径）；`POST /documents/extract-reason` 保留改造（传 `taskId+documentId` 时以库内 `source_text` 为准，经 `DocumentService.correctReason` 写 `documents.reason_start/end`，不再 `UPDATE tasks`）；详见 §2.2(d) |
+| `exports.js`：POST /exports；`app.js:32` 静态 `/exports` | export | `POST /exports` → 410 `GONE_USE_TASK_EXPORT_API`，handler 先就绪，**P3 与 T11 新导出端点同批启用**；同批移除静态 `/exports` 目录（`GET /exports/*` 走 kernel 404 处理器）；新增 `POST/GET /tasks/:taskId/exports`、`GET /exports/:exportId/download`（受控下载，审计 `RESULT_VIEW`）、`GET /tasks/:taskId/documents/:documentId/result`；下载仅账号级导出资格（§2.2/§3.4） |
+| `teaching.js`：GET /teaching/practice、POST /teaching/practice | teaching | P4 迁 `teaching_*` 独立表、加 teacher/student 角色与 `class_id` 校验；新教学端点按 §2.2(g) 最小集在 P4 细化冻结；旧 `GET/POST /teaching/practice` 在 P4 教学模块上线时定为 410 或 404（不套用 `GONE_*` 既有码，含新增第 60 码；前端现未调用；旧表已归档 `teaching_practices_legacy`） |
+| `admin.js`：GET /admin/users、PUT /admin/users/:id/creator、GET /admin/audit-logs、POST /admin/users/:id/deactivate | kernel+admin（保留） | 新增 `PUT /admin/users/:id/can-export`（body `{grant:boolean}`，响应 `{ok,userId,canExport}`，写 `users.can_export` 并审计 `MEMBER_PERMISSION` / `user.can-export.grant\|revoke`）；`PUT /admin/users/:id/creator` 审计 `user.creator.grant\|revoke`；`POST /admin/users/:id/deactivate` 审计 `user.deactivate`；`GET /admin/audit-logs` 改查新列（§2.5）；P3 统一切统一信封，非管理员与指南写统一 403 `FORBIDDEN_NOT_GUIDE_ADMIN`（表 6-8 唯一 admin 拒绝码，语义扩为"非系统管理员"）；旧 `audit_logs` 读写改造与 db 切表同批 |
+| `server/app.js`（装配） | backend-modules | `createApp(deps?)` 工厂，`module.exports = app; module.exports.createApp = createApp;`，仅 `require.main === module` 时 `app.listen`（import 不 listen；`npm start` 仍 `node app.js`）；`trust proxy`、`cors`、`express.json/urlencoded`；kernel `traceMiddleware`（路由前，写 `req.traceId` 并回 `X-Trace-Id`，对旧路由也生效）；`/health`；`express.static(frontend)`；`/exports` 静态目录 P1 暂留、P3 移除；按批次挂载 10 个旧路由 + 6 个模块 router；`/my-tasks` 兼容重写；末尾 kernel `notFoundHandler` + `errorHandler`（P2 起未知路由 404/500 走 kernel/http；旧保留路由 P3 前仍旧信封） |
 
-旧接口 410 统一形态：HTTP 410、`code:410`、`bizCode` 取上表已登记 4 个 `GONE_*`，旧裁定接口 `data.replacementEndpoints` 列新路径。
+### 2.1 已冻结公共约定（已裁决，2026-12-28）
+
+- 路径无 `/api/v1`；新端点成功一律 HTTP 200 + `{code:0, bizCode:'OK', message, data, traceId}`；失败 `code` = HTTP 状态码、`bizCode` 取表 6-8 冻结码（仅新增已裁决的 `GONE_USE_VERSIONED_ANNOTATION_API`，第 60 码）；`data` 为 `null` 或各条所述对象。
+- 字段 camelCase；用户 ID 一律数值型 `userId`（新端点不再用旧 `"u<数字>"` 字符串）；时间 ISO 8601 字符串；列表统一 `data:{items:[...]}`。
+- **权限口径（kernel KD-Q1 冻结，直接采用）**：`assertCanCreateTask`/`assertCanManageTask` 为账号级（`users.roles` 含 `'creator'` 或 `'admin'`；否则 403 `FORBIDDEN_NOT_CREATOR`；`taskId` 仅透传/回显，**不按 `tasks.created_by` 逐任务校验归属**）；本文各处"任务创建者或 admin / 创建者或 admin / 非创建者"即此账号级口径。`assertCanExport` 为账号级：`users.can_export===1` 或 `users.roles` 含 `'creator'`（否则 403 `FORBIDDEN_CANNOT_EXPORT`；"任务创建者"按角色 `creator` 解释；admin 不额外豁免，admin 无 `creator` 且 `can_export=0` 时导出/下载被拒；`assertCanManageTask` 仍因 `roles` 含 `'admin'` 通过；旧 admin 种子含 `['admin','creator']` 故默认可用）；与 `/auth/me.canExport` 同口径。文书级成员/角色/独立性经 `resolveTaskDocumentId + TaskAccessPort.check`。
+- 新模块端点处理顺序：鉴权 401 → 权限预检 403 → 幂等键格式 422（仅提交类）→ 事务/锁 `task_documents` FOR UPDATE → 权限复检 403 → 幂等查找 → 状态/版本 409 → 阻断 409 → 条目/结构 422 → 图示 422 → 落库/快照/状态/审计 → 提交（D:405）。
+- 路径参数 `:taskId`、`:documentId` 为业务 ID；内部一律先经 `TaskAccessPort.resolveTaskDocumentId(taskId, documentId)` 解析为 `taskDocumentId`（不存在 → 404 `NOT_FOUND_TASK_DOCUMENT`）。
+- **404/422 口径（kernel KD-Q1 冻结，59 码表不新增 404 码）**：写接口引用目标不存在（document/guideline/element type）统一 422 `VALIDATION_TARGET_UNKNOWN`（`data.issues` 指出字段与目标）；按 id 读取不存在的 guide/document 用 404 + `NOT_FOUND_TASK` 通用复用（`data:{resource:'GUIDELINE_VERSION' 或 'DOCUMENT', id}`），与 kernel `notFoundHandler` 同口径；后续若 lead/kernel 同意新增更语义化 404 码再替换。
+- 审计 `action` 为小写点分串、≤64 字符（`audit_logs.action VARCHAR(64)`）；成功 `record(tx, event)` 同事务、失败/拒绝用独立连接、只读查阅用 `recordOutsideTx`；`traceId=req.traceId`、`ip=req.ip` 由 api 层传入 service；端点→审计事件映射见 §3.6。
+- 统一信封切点：保留路由（`auth/users/admin`、`GET /labels`、`GET /tasks/:id/labels`、`/health`）在 **P3**（T12）切 `{code,bizCode,message,data,traceId}`；P1–P2 保持旧 `{code,message,data}`（成功 `code:0`；失败 `fail()` 默认 HTTP 200 + `code:1` 仍存在）；`/health` P1–P2 保持 `{code:0,message:'ok',data:{ts}}` HTTP 200，P3 切 `{code:0,bizCode:'OK',message:'ok',data:{ts},traceId}` HTTP 200；未知路由 404/500 自 P2 起走 kernel/http 处理器（`notFoundHandler` 复用 `NOT_FOUND_TASK`）；旧 `utils/response.js` 引用清零后删除。
+- 410 统一响应：HTTP 410、`{code:410, bizCode:'GONE_*', message, data:{replacementEndpoints:[...]}, traceId}`；`replacementEndpoints` 为 `string[]`，元素格式 `"METHOD /path"`（模板保留 `:taskId`、`:documentId`）；不进入业务写逻辑、不写业务审计；handler 先就绪，按前端页面旧调用清零确认后分批启用（路由装配开关按批次切换）。
+
+### 2.2 已冻结新端点契约（BE-Q1，已裁决）
+
+#### (a) 任务 CRUD / 提交（E01）/ 终止（E14）/ reset
+
+```text
+TaskDTO = {
+  id, taskCode, name, status,                // status ∈ 任务 9 态
+  guidelineVersionId, guidelineVersionNo,
+  expertReferralEnabled, expertBackfillDays,
+  createdBy, createdAt, updatedAt, version,
+  taskDocuments: [TaskDocumentItem]
+}
+TaskDocumentItem = {
+  taskDocumentId, documentId, sequenceNo, docState, currentRound, docVersion,
+  activeUniquePropSetId, activeUniqueRelSetId,
+  docCode, title, docType, caseType, detail, textLengthUtf16, reasonStart, reasonEnd, reasonStatus,
+  myRoles: ('ANNOTATOR'|'ADJUDICATOR')[],     // 当前用户在该文书的成员角色，非成员 []
+  members: { annotators: [{userId, displayName}], adjudicator: {userId, displayName}|null }
+}
+```
+
+| 端点 | 请求（body/query） | 响应 data | 权限与错误码 |
+| --- | --- | --- | --- |
+| `GET /tasks` | query: `status?`（9 态，逗号多值可选） | `{items: TaskDTO[]}`（`updated_at DESC`，含全部任务，与现状同范围） | 任意登录用户；401。兼容字段见 (i) |
+| `GET /tasks/:taskId` | — | `TaskDTO` | 任意登录用户；404 `NOT_FOUND_TASK` |
+| `GET /tasks/:taskId/documents/:documentId` | — | `TaskDocumentDetailDTO`：`{taskId, taskDocumentId, documentId, docState, docVersion, currentRound, guidelineVersionId, guidelineVersionNo, activeUniquePropSetId, activeUniqueRelSetId, myRoles[], document:{id, docCode, title, docType, caseType, detail, textLengthUtf16, reasonStart, reasonEnd, reasonStatus, sourceText, reasonText(由 source_text.slice(reason_start, reason_end) 派生，不落库)}, members:{annotators, adjudicator}}` | 本文书成员或账号级 `creator`/`admin`（`assertCanManageTask` 通过）；否则 403 `FORBIDDEN_NOT_MEMBER`；404 `NOT_FOUND_TASK_DOCUMENT` |
+| `POST /tasks` | `{name: string(必填,≤255), guidelineVersionId?: number(默认当前 PUBLISHED，通常 #1 v1.2；显式给出须 PUBLISHED), expertReferralEnabled?: boolean(默认 false), expertBackfillDays?: number(默认 7), documentIds?: number[](按序写 task_documents，sequence_no 从 1 递增)}`；**旧批量 `{tasks:[...]}` 形态废止**，不收 `sourceText` | `TaskDTO`（`status:'DRAFT'`）；`INSERT tasks(status='DRAFT')` 是 WorkflowPort 唯一状态写入口的显式例外（仅 INSERT） | `assertCanCreateTask` → 403 `FORBIDDEN_NOT_CREATOR`；422 `VALIDATION_TARGET_UNKNOWN`（`guidelineVersionId` 或 `documentIds` 中某 id 不存在，`data.issues` 指明字段/目标）、`VALIDATION_REQUIRED_FIELD_MISSING`（缺/超长 name）、`VALIDATION_ACTION_NOT_ALLOWED`（documentIds 重复）；409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`（指南非 PUBLISHED） |
+| `PUT /tasks/:taskId` | `{name?, guidelineVersionId?, expertReferralEnabled?, expertBackfillDays?, documentIds?}`；`documentIds` 给定时整体替换该任务配置行（删旧 `task_document_members`/`task_documents` 后重建，不删 `documents` 池数据）；`guidelineVersionId` 仅 DRAFT 可改且须 PUBLISHED；专家开关/期限变更写审计（`MEMBER_PERMISSION`，action `task.expert-switch.update`，before/after，D-13） | `TaskDTO` | 仅 `status='DRAFT'`；`assertCanManageTask` → 403 `FORBIDDEN_NOT_CREATOR`；非 DRAFT → 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`；404 `NOT_FOUND_TASK`；其余同 POST。旧 `PUT /tasks/:id`"重命名未创建文书"语义废止 |
+| `POST /tasks/:taskId/submit` | 无 body（`{}`） | `TaskDTO`（`status:'PENDING_ANNOTATION'`，全部 `docState:'PENDING_ANNOTATION'`） | `assertCanManageTask` → 403 `FORBIDDEN_NOT_CREATOR`；**E01 守卫**：DRAFT；≥1 份文书；每文书 ≥1 ANNOTATOR 且恰 1 ADJUDICATOR；无兼任；指南 PUBLISHED。任一不满足：409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`（非 DRAFT/无文书/指南未发布）；422 `VALIDATION_REQUIRED_FIELD_MISSING`（data `{issues:[{field:'taskDocuments'\|'annotatorIds'\|'adjudicatorId', detail}]}`）；脏数据兼任 403 `FORBIDDEN_INDEPENDENCE` `{userId, conflictRole:'ANNOTATOR'}`；404 `NOT_FOUND_TASK`。逐文书 `WorkflowPort.apply(tx, tdId, 'TASK_SUBMITTED', actor)`；**不带幂等键** |
+| `POST /tasks/:taskId/terminate` | `{confirm: true}`（必须为 true，服务端二次确认表达；缺失/false → 422 `VALIDATION_REQUIRED_FIELD_MISSING` `{field:'confirm'}`） | `TaskDTO`（`status:'TERMINATED'`，各 `docState:'TERMINATED'`） | `assertCanManageTask` → 403 `FORBIDDEN_NOT_CREATOR`；**E14 守卫**：`status ∈ {DRAFT, PENDING_ANNOTATION}` 且无 FROZEN/SUBMITTED 版本、无裁定行、无导出/快照数据，否则 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`；404 `NOT_FOUND_TASK`。逐文书 `WorkflowPort.apply(…,'TASK_TERMINATED',actor)`（DRAFT 无文书任务由 WorkflowPort 直接写 `tasks.status='TERMINATED'`）；审计 `TASK_TERMINATE` SUCCESS（action `task.terminate`，entityType `task`，entityId taskId，before/after status） |
+| `POST /tasks/:taskId/reset` | `{}` | `{ok:true, id: taskId, status:'DRAFT'}`（或 `TaskDTO`） | `assertCanManageTask` → 403 `FORBIDDEN_NOT_CREATOR`；**收紧语义**：仅 `status ∈ {DRAFT, PENDING_ANNOTATION}` 且无 FROZEN/SUBMITTED 版本、无裁定、无导出/快照数据，否则 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`；404 `NOT_FOUND_TASK`。仅删 `task_document_members`/`task_documents` 配置行，保留 pool 文书与一切结果表；状态回/保持 `DRAFT` 由 task 模块 `WorkflowPort.resetToDraft(tx, taskId, actor)` 写入（仍属唯一状态写入口，**不新增 DocEvent**）；审计 `MEMBER_PERMISSION` SUCCESS（action `task.reset`，before/after status 与删除计数） |
+
+- 不新增 `DELETE /tasks/:taskId`：不可逆终止用 `terminate`（E14，保留行），草稿重配用 `reset`；旧 `/reset` 曾物理删 `exports/adjudications/annotation_versions` 的逻辑全部去除。
+- 任务创建（DRAFT）、`PUT /tasks/:taskId`、`reset`、`terminate`、`submit` 均不写幂等表（幂等只作用于设计 D:608 列出的提交类接口）。
+- 旧 `PUT /tasks/:id` 重命名未创建文书的语义废止：数据池文书标题在 `POST /documents` 定名；如 T13 确认需要改名再冻结 `PATCH /documents/:documentId`（本轮不新增）。
+
+#### (b) 文书级成员 `…/members`
+
+- 路径：**`PUT /tasks/:taskId/documents/:documentId/members`**（替换式；旧 4 个任务级分配接口 410，见 §2.3）。
+- 权限：`assertCanManageTask`（账号级）：`roles` 含 `creator` 或 `admin`，入口与事务内各一次 → 403 `FORBIDDEN_NOT_CREATOR`。
+- 请求：`{annotatorIds: number[], adjudicatorId: number}`（数值 userId）。同一 userId 不得同时为两角色；重复 id 去重。
+- 校验与错误：
+  - 缺 `annotatorIds`/`adjudicatorId` 或类型错 → 422 `VALIDATION_REQUIRED_FIELD_MISSING`；
+  - `taskId+documentId` 解析不到 → 404 `NOT_FOUND_TASK_DOCUMENT`；
+  - 目标用户 `status≠1` 或不具备对应账号角色（annotator / adjudicator）→ 422 `VALIDATION_ACTION_NOT_ALLOWED`（data `{userId, requiredRole}`）；目标用户不存在同码；
+  - 兼任（同一 userId 同时出现在 annotatorIds 与 adjudicatorId，或脏数据已双角色）→ 403 `FORBIDDEN_INDEPENDENCE`（data `{userId, conflictRole:'ANNOTATOR'}`）；
+  - 已提交任务（`task.status ≠ 'DRAFT'`）时 `annotatorIds` 为空 → 422 `VALIDATION_REQUIRED_FIELD_MISSING`；`adjudicatorId` 恒必填（每文书恰 1 名裁定人，U-R3-01 冻结）；
+  - 允许状态：`doc_state ∈ {PENDING_ANNOTATION, PROPOSITION_ANNOTATING, PENDING_PROPOSITION_ADJUDICATION, PROP_ADJ_SUSPENDED}` 且 `task.status ≠ 'TERMINATED'`；进入 `PROPOSITION_ADJUDICATING / RELATION_ANNOTATING / PENDING_RELATION_ADJUDICATION / RELATION_ADJUDICATING` → 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`；`ADJUDICATED / EXPORTED / TERMINATED` → 409 `CONFLICT_STATE_DOCUMENT_LOCKED`；
+  - 被移除/替换成员在本文书拥有 FROZEN/SUBMITTED `annotation_versions`（任一 stage）→ 409 `CONFLICT_OWNER_LOCKED`（data `{userId, taskDocumentId, versionIds:[...]}`）；仅有 DRAFT 版本 → 硬删除成员行 + 级联删除其本文书 DRAFT 个人版本（含 propositions/relations/relation_endpoints/对应 diagram_layouts，B5/G-08 默认）；
+  - 结构性兜底：`UNIQUE(task_document_id, user_id)`、`adjudicator_slot` 唯一键；并发冲突不返回 500（唯一键冲突回读后返回 409 `CONFLICT_VERSION_STALE` 或 `CONFLICT_OWNER_LOCKED`）。
+- 事务与写：`withTransaction` → `SELECT … FOR UPDATE task_documents` → 删插 `task_document_members` → `task_documents.version+1`（成员变更计入并发版本）→ 审计 `MEMBER_PERMISSION` SUCCESS（action `member.update`，entityType `task_document`，entityId taskDocumentId，before/after 成员集与清理的草稿版本）。
+- 响应 data：`{taskDocumentId, documentId, docState, docVersion, members:{annotators:[{userId, displayName}], adjudicator:{userId, displayName}|null}, removedUserIds:number[], cleanedDraftVersionIds:number[]}`。
+- 错误汇总：401；403 `FORBIDDEN_NOT_CREATOR` / `FORBIDDEN_INDEPENDENCE`；404 `NOT_FOUND_TASK_DOCUMENT`；409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED` / `CONFLICT_STATE_DOCUMENT_LOCKED` / `CONFLICT_OWNER_LOCKED` / `CONFLICT_VERSION_STALE`；422 `VALIDATION_REQUIRED_FIELD_MISSING` / `VALIDATION_ACTION_NOT_ALLOWED`。
+
+#### (c) guide 只读 GET、指南写端点与旧 `GET /tasks/:taskId/labels`
+
+| 端点 | 请求 | 响应 data | 权限/错误码 |
+| --- | --- | --- | --- |
+| `GET /guides` | query `status?`（`PARSING\|PENDING_CONFIRM\|PUBLISHED\|DISABLED`） | `{items:[{id, versionNo, status, sourceFileName, notes, importedBy, importedAt, publishedBy, publishedAt}]}`；非 admin 仅返回 `PUBLISHED` 条目（其它状态过滤掉，不报 403） | 401；登录即可读 |
+| `GET /guides/:versionId` | — | `GuidelineVersionDTO`：`{id, versionNo, status, sourceFileName, notes, importedBy, importedAt, publishedBy, publishedAt, elementTypes:[ElementTypeDTO], relationTypes:[RelationTypeDTO]}`；`ElementTypeDTO={id, code, name, parentCode, level:'primary'\|'secondary'\|'non_proposition', annotationEnabled:boolean, definition, markerExpression, sortOrder}`；`RelationTypeDTO={id, code:'S'\|'A'\|'M'\|'J'\|'I', name, minArity, maxArity, ordered}` | 401；非 admin 读非 PUBLISHED 版本 → 403 `FORBIDDEN_NOT_GUIDE_ADMIN`；404 `NOT_FOUND_TASK` 通用复用（`data:{resource:'GUIDELINE_VERSION', id:versionId}`） |
+| `GET /labels`（保留只读过渡，**不 410**） | — | 旧形态原样：`{primary:[{code,name,parentCode}], secondary:[{code,name,parentCode}], primaryCatalog:[...], secondaryCatalog:[...]}`；数据源为最新 PUBLISHED 版本（v1.2 #1）`guideline_element_types` 中 `annotation_enabled=1` 行（primary=level `primary`，secondary=level `secondary`；不含 IS/Non）；P2 起经 `GuideQueryPort` 读取，不再读 `labels` 表 | 401 |
+| `GET /tasks/:taskId/labels`（保留只读兼容，**不 410、不删**） | — | 按 `tasks.guideline_version_id` 读该版本已发布类型（`annotation_enabled=1`），返回 `{primary:[{code,name,parentCode}], secondary:[{code,name,parentCode}], locked:true, guidelineVersionId, versionNo}`（保留旧 3 字段并追加 2 字段） | 404 `NOT_FOUND_TASK`；401 |
+
+指南写接口（设计表 6-1/6-3 已注册，P2 落地，`assertGuideAdmin` → 403 `FORBIDDEN_NOT_GUIDE_ADMIN`）：
+
+- `POST /guides`：body `{fileName, sourceHash, parsed?:{versionNo, elementTypes, relationTypes, notes}}`（`fileName`、`sourceHash` 必填）→ `GuidelineVersionDTO`（初始 `PENDING_CONFIRM`）；409 `CONFLICT_GUIDELINE_VERSION_EXISTS`（同 versionNo）；422 `VALIDATION_REQUIRED_FIELD_MISSING`；审计 `GUIDELINE` / `guideline.import`。
+- `POST /guides/:versionId/publish`：body `{versionNo?, confirmConflicts?:{chosenVersion}}`；`Idempotency-Key` 可选（提供则按 scope `GUIDE_PUBLISH`、scopeKey `String(versionId)` 校验/重放；未提供正常执行）→ `GuidelineVersionDTO`（`PUBLISHED`，回填 `published_by/published_at`）；409 `CONFLICT_GUIDELINE_VERSION_EXISTS`（versionNo 冲突）/`CONFLICT_STATE_TRANSITION_NOT_ALLOWED`（非 PENDING_CONFIRM）；审计 `GUIDELINE` / `guideline.publish`。
+- `PATCH /guides/:versionId/element-types/:typeId`：body `{code?, name?, parentCode?, level?, annotationEnabled?, definition?, markerExpression?, sortOrder?}`；`:typeId` 为现有要素类型 id，传 `0` 表示新增（返回新 id）；仅非 PUBLISHED 版本可改（BR-02）→ 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`；`:versionId` 或非 0 `:typeId` 不存在 → 422 `VALIDATION_TARGET_UNKNOWN`；→ `ElementTypeDTO`；422 `VALIDATION_REQUIRED_FIELD_MISSING`；审计 `GUIDELINE` / `guideline.element-type.update`。
+- `POST /guides/:versionId/disable`：body `{}`；仅 `PUBLISHED→DISABLED`（否则 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`）；仅影响新任务选用，已绑定任务不受影响 → `GuidelineVersionDTO`；审计 `GUIDELINE` / `guideline.disable`。
+
+#### (d) documents：数据池与 correctReason 路径
+
+| 端点 | 请求 | 响应 data | 权限与错误码 |
+| --- | --- | --- | --- |
+| `POST /documents/parse`（保留改造） | multipart `file`（pdf/docx/txt，≤20MB） | `{text, filename, textLengthUtf16}`（`textLengthUtf16=text.length`；旧 `text/filename` 保留；文本清洗：CRLF→LF、≥3 连续空行压为 2、首尾 trim，与旧一致） | 仅登录（不写库）；422 `VALIDATION_UNSUPPORTED_FORMAT`（不支持扩展名/旧 .doc/空文本）、`VALIDATION_REQUIRED_FIELD_MISSING`（无文件） |
+| `POST /documents`（importDocument 新入口） | `{fileName: string(必填), contentBase64?: string, text?: string, caseType?: 'ordinary'\|'guiding'\|'reference'(默认 ordinary), title?: string(默认 fileName 去扩展名), docType?: string(默认 'TXT')}`；`contentBase64`/`text` 二选一（都有以 contentBase64 解析结果为准，都无 → 422 `VALIDATION_REQUIRED_FIELD_MISSING`） | `DocumentDTO`：`{id, docCode, title, docType, caseType, detail, sourceHash, textLengthUtf16, reasonStart, reasonEnd, reasonStatus, uploadedBy, createdAt}`；写 `documents`：`doc_code` 自动唯一生成、`source_text`、`text_length_utf16=source_text.length`、`source_hash=sha256(source_text)`（utf8 hex）、`reason_start/end=NULL`、`reason_status='AUTO'`、`uploaded_by=operatorId`、`version=1`；文件解析沿用现有 `unpdf/mammoth`（.doc 不支持） | `assertCanCreateTask` → 403 `FORBIDDEN_NOT_CREATOR`；409 `CONFLICT_DOCUMENT_HASH_EXISTS`（data `{existingDocumentId}`，不新建行）；422 `VALIDATION_UNSUPPORTED_FORMAT` / `VALIDATION_REQUIRED_FIELD_MISSING` |
+| `GET /documents`（数据池列表） | query `caseType?`, `q?`（标题模糊） | `{items: DocumentDTO[]}`（`created_at DESC`；不含 source_text 全文，含 `title/docCode/caseType/docType/detail/textLengthUtf16/reasonStart/reasonEnd/reasonStatus/uploadedBy/createdAt`） | `assertCanCreateTask` → 403 `FORBIDDEN_NOT_CREATOR` |
+| `GET /documents/:documentId` | — | `DocumentDTO` + `sourceText`、`reasonText`（JS slice 派生） | `assertCanCreateTask` → 403 `FORBIDDEN_NOT_CREATOR`；404 `NOT_FOUND_TASK` 通用复用（`data:{resource:'DOCUMENT', id:documentId}`） |
+| `PUT /tasks/:taskId/documents/:documentId/reason`（correctReason 最终路径，设计签名带 taskId） | `{reasonStart: number, reasonEnd: number, expectedVersion?: number}` | `DocumentDTO` | `assertCanManageTask` → 403 `FORBIDDEN_NOT_CREATOR`；404 `NOT_FOUND_TASK`/`NOT_FOUND_TASK_DOCUMENT`；范围校验 `0 ≤ reasonStart < reasonEnd ≤ text_length_utf16` 且 `source_text.slice(reasonStart,reasonEnd)` 去空白非空，不满足 422 `VALIDATION_OUT_OF_RANGE`；缺字段/类型错 422 `VALIDATION_REQUIRED_FIELD_MISSING`；`expectedVersion` 与 `documents.version` 不符 409 `CONFLICT_VERSION_STALE` `{expected,current,field:'version'}`；**仅 `doc_state='PENDING_ANNOTATION'` 且 `task.status ∈ {DRAFT,PENDING_ANNOTATION}` 可改**，否则 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`（ADJUDICATED/EXPORTED/TERMINATED → `CONFLICT_STATE_DOCUMENT_LOCKED`）。写 `reason_start/reason_end`、`reason_status='MANUAL'`、`documents.version+1`（不改 `task_documents.version`） |
+| `POST /documents/extract-reason`（保留改造，不再直接 `UPDATE tasks`） | `{text?: string, strategy?, caseType?, taskId?: number, documentId?: number}` | 旧形 `{start, end, text, method}`（`start/end` 为基于 `source_text` 的 UTF-16 码元闭开区间；`text=source.slice(start,end).trim()`；未命中 `{start:0,end:0,text:'',method:'未匹配'}`） | 未传 `taskId/documentId`：仅登录、纯计算不写库；传 `taskId+documentId`：权限/状态同 reason 接口（403 `FORBIDDEN_NOT_CREATOR`、404 `NOT_FOUND_TASK_DOCUMENT`、409 状态同），**以库内 `documents.source_text` 为准（忽略请求 `text`）**，命中（`start<end`）经 `DocumentService.correctReason` 写 `reason_start/reason_end`、`reason_status='AUTO'`；未命中不写库 |
+
+- 数据池文书可被多个任务引用（`task_documents` 唯一键为 `(task_id, document_id)`）；`reason_text` 不落库，一律由 `source_text.slice(reason_start, reason_end)` 派生。
+
+#### (e) 标注布局保存 `saveAnnotationDiagram`
+
+- 路径：**`PUT /tasks/:taskId/documents/:documentId/annotation-diagram`**（采用 frontend B1 建议并冻结）。
+- 权限：本文书 ANNOTATOR 成员（`check(...'ANNOTATE')`），入口与事务内各一次 → 403 `FORBIDDEN_NOT_MEMBER` / `FORBIDDEN_NOT_ANNOTATOR`。
+- 请求：`{layoutJson:{nodes:[{key,x,y}], edges:[{from,to,type}], canvasW?, canvasH?, zoom?}, layoutVersion?: number}`；`layoutJson` 必填。
+- 阶段与 owner：按 `task_documents.doc_state` 判定当前编辑阶段：`PROPOSITION_ANNOTATING` → 当前用户本轮 PROPOSITION 草稿版本；`RELATION_ANNOTATING` → 当前用户本轮 RELATION 草稿版本；写 `diagram_layouts(owner_type='ANNOTATION_VERSION', owner_id=annotationVersionId)`；当前用户该阶段草稿版本不存在 → 409 `CONFLICT_DRAFT_NOT_FOUND`（先保存对应草稿）；`PENDING_ANNOTATION` → `CONFLICT_DRAFT_NOT_FOUND`；`PENDING_*`/`*_ADJUDICATING`/`ADJUDICATED`/`EXPORTED`/`TERMINATED` → 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`（已裁定/已导出/已终止用 `CONFLICT_STATE_DOCUMENT_LOCKED`）。
+- 乐观锁：`layoutVersion` 首次不传或传 0（写 `layout_version=1`）；后续须等于当前 `layout_version`，失配 409 `CONFLICT_VERSION_STALE` `{expected,current,field:'layoutVersion'}`；成功 `layout_version+1`。
+- 校验：`layoutJson` 缺失/非对象 → 422 `VALIDATION_REQUIRED_FIELD_MISSING`；`nodes/edges` 非数组或节点缺 `key` → 422 `VALIDATION_UNSUPPORTED_FORMAT`。F3 不因图元数/孤立/角色失败拒存（仅提示；可将 `DiagramConsistencyChecker.check(stage:'F3')` 结果写 `rendered_json`，不阻断）。
+- 响应 `AnnotationDiagramVO{layoutJson, layoutVersion, diagramHash?, savedAt}`；不写幂等表；不写审计（仅 401/403 记 `ACCESS_DENIED`）。
+- 错误汇总：401；403 `FORBIDDEN_NOT_MEMBER`/`FORBIDDEN_NOT_ANNOTATOR`；404 `NOT_FOUND_TASK_DOCUMENT`；409 `CONFLICT_DRAFT_NOT_FOUND`/`CONFLICT_STATE_TRANSITION_NOT_ALLOWED`/`CONFLICT_STATE_DOCUMENT_LOCKED`/`CONFLICT_VERSION_STALE`；422 `VALIDATION_REQUIRED_FIELD_MISSING`/`VALIDATION_UNSUPPORTED_FORMAT`。
+
+#### (f) 并排评审 `GET …/review`
+
+- **按设计 6.9 保留新路径**：`GET /tasks/:taskId/documents/:documentId/review`（只读；旧 `GET /tasks/:id/review` 归 P3 读路径批 410 `GONE_USE_VERSIONED_ANNOTATION_API`）；前端 FE-Q1 明确"并排数据统一用 workspace columns、不调用单独 `/review`"，本接口仍按设计 D:210/D:634 提供只读复用，不阻塞前端（前端可不用）。
+- 定位：canonical 并排数据是 `…/proposition-adjudication/workspace.columns` 与 `…/relation-adjudication/workspace.columns`；`/review` 供只读场景（含非裁定人成员）复用同一 columns 结构，不返回旧 `cutComparison/diffRatio/threshold` 结构（10% 差异度只由 workspace 的 `granularityHint` 提供）。
+- 权限：本文书任一角色成员（`assertTaskMember`）或账号级 `creator`/`admin` → 否则 403 `FORBIDDEN_NOT_MEMBER`；404 `NOT_FOUND_TASK_DOCUMENT`。
+- 阶段判定：`doc_state ∈ {PENDING_PROPOSITION_ADJUDICATION, PROPOSITION_ADJUDICATING, PROP_ADJ_SUSPENDED}` → `stage:'PROPOSITION'`，返回本轮全部 FROZEN 个人命题版本列；`doc_state ∈ {RELATION_ANNOTATING, PENDING_RELATION_ADJUDICATION, RELATION_ADJUDICATING, ADJUDICATED, EXPORTED}` → `stage:'RELATION'`，返回本轮全部 SUBMITTED 个人关系版本列；`PENDING_ANNOTATION/PROPOSITION_ANNOTATING` → `stage:'PROPOSITION'`, `columns:[]`。
+- 响应 data：`{taskId, taskDocumentId, documentId, stage:'PROPOSITION'|'RELATION', docState, docVersion, currentRound, guidelineVersionId, guidelineVersionNo, singleVersionFlag:boolean, columns:[...与对应 workspace columns 同构...]}`。
+- 只读：不改状态、不写审计、无幂等键。
+
+#### (g) P4 教学端点最小集
+
+- 结论：**P4 细化，先按 RID 最小集**；以下为 P4 开工时冻结字段的候选路径（均 `/teaching/…`，旧 `GET/POST /teaching/practice` 单数路径 P4 下线；bizCode 与字段 P4 定；角色 `teacher`/`student` + `classId` 数据归属校验；仅写 `teaching_*` 表，复用 `server/domain/*` 与 `annotation` 只读端口去标识；差异度只提示不阻断 `blocking:false`）：
+  - `GET /teaching/practices`（按 classId/角色列练习）、`POST /teaching/practices`（教师建练习草稿：标题/说明/标准答案来源与版本/截止/重做次数/classId）、
+  - `POST /teaching/practices/:practiceId/publish`（发布，scope `PRACTICE_PUBLISH` 幂等；下架/归档 `POST …/unpublish` 或 `…/archive` P4 定）、`GET /teaching/practices/:practiceId`（详情 + 标准答案版本）、
+  - `POST /teaching/practices/:practiceId/submissions`（学生作答提交，复用共享 domain 规则）、`GET /teaching/practices/:practiceId/submissions`（教师看作答/机器差异）、
+  - `POST /teaching/submissions/:submissionId/reviews`（教师复评双轨）、`GET /teaching/practices/:practiceId/stats` 与 `GET /teaching/practices/:practiceId/stats/export?format=CSV|PDF`（四维统计 + 导出）。
+
+#### (h) `GET /auth/me` 最终字段
+
+```text
+{ id, username, displayName, email, phone, organization,
+  roles: string[],            // admin/creator/annotator/adjudicator，数组
+  teachingRole: 'teacher'|'student',
+  canExport: boolean }        // = (users.can_export === 1) || roles.includes('creator')
+```
+
+- `canExport` 与 kernel 最终 `assertCanExport` 口径一致（账号级：`users.can_export===1` 或 `users.roles` 含 `'creator'`；admin 无 creator 且 `can_export=0` 时为 `false`）；**不含**逐任务 `tasks.created_by` 派生；终以服务端 `assertCanExport` 403 `FORBIDDEN_CANNOT_EXPORT` 为准。
+- 同形返回：`POST /auth/login` 的 `data.user`、`PUT /users/me` 的 `data`；`POST /auth/register` 的 `data` 为 `{id, username, displayName, roles:[], teachingRole, canExport:false}`。
+- 新字段 `canExport` 在 P1/P2 即可随旧响应追加（向后兼容）；P3 随 auth/users/admin 切统一信封（`toUser` 复用）。
+
+#### (i) `GET /tasks` 与 `GET /tasks/my` 最终结构
+
+- `GET /tasks`：`data:{items: TaskDTO[]}`（全部任务，`updated_at DESC`）。
+- `GET /tasks/my`（`GET /my-tasks` 为 app.js 重写别名，保留）：`data:{items: TaskDTO[]}`，仅返回当前用户是成员的任务，且**每条任务的 `taskDocuments[]` 只保留该用户有成员角色的文书（`myRoles.length > 0`）**（指定文书标注员只看到被分配文书）；无成员关系的任务不出现；`updated_at DESC`。
+- 结构确认：**含 `taskDocuments[]`**（JSON 字段为 camelCase `taskDocuments`，不是 `task_documents`）；元素为 `TaskDocumentItem`（见 (a)）。
+- 过渡兼容字段（P2 起在同一 item 顶层附带，供 T13/T19 切换前旧页面只读，**不进入新契约断言**；P3/T19 后移除）：`created`（=status≠'DRAFT'）、`annotationSubmitted`（=status∈{PENDING_PROPOSITION_ADJUDICATION, RELATION_ANNOTATING, PENDING_RELATION_ADJUDICATION, ADJUDICATED, EXPORTED}）、`adjudicated`（=status∈{ADJUDICATED, EXPORTED}）、`assignees`（首文书标注员 `'u'+userId` 数组）、`adjudicatorIds`（首文书裁定人 `'u'+userId` 数组或 `[]`）、`caseType`、`docType`、`detail`、`sourceText`（首文书 source_text）、`reasonText`、`reasonStart`、`reasonEnd`、`labelsJson:null`；多文书时上述旧字段以 `sequenceNo=1` 的文书为准。
+- 错误：401；`GET /tasks/:taskId` 404 `NOT_FOUND_TASK`；列表接口无其它业务错误。
+
+### 2.3 旧接口 410 清单与分批启用（BE-Q2 已裁决，冻结为 `LEGACY_410`）
+
+统一 410 响应见 §2.1。本表逐路径展开，与 frontend FE-Q1 对齐：**写路径 P2 批、读路径（`GET annotations/final/review`）与 `POST /exports` P3 批**。
+
+| # | method + path | bizCode（`code:410`）与 `data.replacementEndpoints` | 前端清零任务（清零后通知后端启用） | 启用阶段/时点 |
+| --- | --- | --- | --- | --- |
+| 1 | `PUT /tasks/:id/assignees` | `GONE_TASK_LEVEL_ASSIGNMENT`；`['PUT /tasks/:taskId/documents/:documentId/members']` | T13 | P2（T13 清零后） |
+| 2 | `PUT /tasks/:id/adjudicators` | 同上 | T13 | P2 |
+| 3 | `POST /tasks/bulk-assign` | 同上（按文书逐份调用成员接口） | T13 | P2 |
+| 4 | `POST /tasks/bulk-adjudicators` | 同上（按文书逐份调用成员接口） | T13 | P2 |
+| 5 | `PUT /tasks/:id/annotations` | `GONE_USE_VERSIONED_ANNOTATION_API`；`['GET/PUT /tasks/:taskId/documents/:documentId/proposition-versions/current','PUT …/relation-versions/current']` | T8 / T10 | P2（T8+T10 清零后） |
+| 6 | `POST /tasks/:id/annotations/submit` | 同上；`['POST /tasks/:taskId/documents/:documentId/proposition-versions/finalize','POST …/relation-versions/submit']` | T8 / T10 | P2 |
+| 7 | `POST /tasks/:id/adjudicate` | `GONE_USE_PHASED_ADJUDICATION`；`replacementEndpoints` 10 条：`GET/PUT/POST …/proposition-adjudication/{workspace\|draft\|submit}`、`POST …/proposition-adjudication/reopen-personal-finalization`、`GET/PUT/POST …/relation-adjudication/{workspace\|draft\|submit}`、`POST …/relation-adjudication/proposition-revisions`、`PUT …/relation-adjudication/diagram`、`POST …/relation-adjudication/expert-referrals` | T9 / T14 | P2（T9 命题裁定切换、旧裁定页入口退场后；关系裁定视图 T11 在 P3 接入，旧接口无等价物） |
+| 8 | `POST /labels` | `GONE_LABELS_MANAGED_BY_GUIDE`；`['POST /guides','PATCH /guides/:versionId/element-types/:typeId','POST /guides/:versionId/disable']` | T8（优先：移除标注页内嵌写按钮）/ 保底 T19 | P2（T8 清零后）；若 T8 未移除则顺延 T19（P4） |
+| 9 | `DELETE /labels/:code` | 同上 | 同 #8 | 同 #8 |
+| 10 | `POST /exports` | `GONE_USE_TASK_EXPORT_API`；`['POST /tasks/:taskId/exports','GET /tasks/:taskId/exports','GET /exports/:exportId/download']` | T15 | **P3（与后端 T11 新导出端点同批启用）**；同批移除 `/exports` 静态目录（`GET /exports/*` 走 kernel 404 处理器） |
+| 11 | `GET /tasks/:id/annotations` | `GONE_USE_VERSIONED_ANNOTATION_API`；`['GET /tasks/:taskId/documents/:documentId/proposition-versions/current','GET …/relation-versions/current','GET /tasks/:taskId/documents/:documentId/result']` | T8 / T16 | **P3 读路径批（T8+T16 清零后，不早于 P3）**——P1–P2 旧标注页/结果页"我的标注结果"仍需读 |
+| 12 | `GET /tasks/:id/final` | 同上；`['GET /tasks/:taskId/documents/:documentId/result']` | T16 | **P3 读路径批（T16 清零后，与 T15/后端 T11 同批）** |
+| 13 | `GET /tasks/:id/review` | 同上；`['GET /tasks/:taskId/documents/:documentId/review','…/proposition-adjudication/workspace.columns','…/relation-adjudication/workspace.columns']` | T8 / T9 | **P3 读路径批（T8+T9 清零后；若提前清零可提前，不早于清零）** |
+| 14 | `GET /teaching/practice`、`POST /teaching/practice` | P4 教学模块上线时定为 410 或 404（不套用 `GONE_*` 既有码，含新增第 60 码；前端现未调用，旧表已归档 `teaching_practices_legacy`） | T18 | P4 |
+
+- 新 bizCode `GONE_USE_VERSIONED_ANNOTATION_API`（HTTP 410）为**已裁决新增第 60 码**（B2）：须由 kernel 写入 `server/kernel/http/errors.js` 的 `BIZ_CODE_HTTP` 410 组并同步 `tests/unit/kernel/http.test.js`，由 docs 回写设计表 6-8 口径；kernel KD-Q1 59 码冻结表尚未含此码，**补登记前旧 annotations 410 批不启用**（handler 无法构造合法 `ServiceResult`）。
+- 不列入 410 的旧路径：`POST /tasks/:id/reset`、`PUT /tasks/:id`（改新语义，见 §2.2(a)）、`POST /tasks`（仅入参收紧，不 410）、`POST /documents/parse`、`POST /documents/extract-reason`（保留改造，§2.2(d)）、`GET /labels`、`GET /tasks/:id/labels`（只读保留，§2.2(c)）。
+- 批次顺序：P2 写操作批（#1–4 T13；#5–6 T8+T10；#7 T9/T14；#8–9 T8 优先/顺延 T19）→ P3 导出与读路径批（#10 T15；#11 T8+T16；#12 T16；#13 T8+T9）→ P4 #14（T18）。批开关可回退；每批启用前用旧路径回归确认不误伤未切换页面。
+- 旧 `POST /tasks/:id/adjudicate` 在 P3 旧裁定路由删除后由 410 改为 404（T12；qa 同步更新断言并记 GAPS）；其余 410 路径在对应实现保留期间持续返回 410。
+- 保留路由统一信封切 P3（T12）：`auth/users/admin` 非管理员与指南写统一 403 `FORBIDDEN_NOT_GUIDE_ADMIN`；旧 `utils/response.js` 引用清零后删除。
+
+### 2.4 `PropositionAdjudicationResultVO` 与 422 `data.issues` 形状（BE-Q3 已裁决）
+
+`PropositionAdjudicationResultVO`（最终冻结；表 7-1 只列 3 字段，表 6-4b 未列该 DTO，按 `RelationAdjudicationResultVO` 对称补齐）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `ok` | `true` | 与 `RelationAdjudicationResultVO` 一致 |
+| `taskId` | `number` | 任务 ID |
+| `taskDocumentId` | `number` | 文书内部 ID（`task_documents.id`） |
+| `adjudicationId` | `number` | 命题裁定会话 ID（`adjudications.id`，`stage='PROPOSITION'`） |
+| `uniquePropositionSetId` | `number` | 形成的唯一命题集 ID（如 #3；`unique_proposition_sets.id`） |
+| `revisionNo` | `number` | 唯一命题集修订号（`revision_no`，首次为 1） |
+| `propositionCount` | `number` | 唯一命题集内 `unique_propositions` 行数 |
+| `mappingCount` | `number` | `proposition_mappings` 总行数 |
+| `mappingPendingCount` | `number` | `proposition_mappings.map_status='PENDING_REMAP'` 行数（表 7-1 显式断言字段；PENDING_REMAP 不阻断，仅进 warnings） |
+| `docStatus` | `'RELATION_ANNOTATING'` | 本文书经 E07 后的 `doc_state` |
+| `taskStatus` | TaskStatus（9 态字符串） | 同事务投影后的任务态（单文书时 `'RELATION_ANNOTATING'`；多文书取最落后阶段） |
+| `docVersion` | `number` | 迁移后 `task_documents.version` |
+| `replayed` | `boolean` | 幂等重放为 true（首次 false；同 key 同 hash 重放时 data 其余字段与首次完全一致） |
+| `adjudicatedAt` | `string` | ISO 8601 提交时间 |
+
+- 提交成功同时落库：`unique_proposition_sets(FORMED, revision_no=1, based_on_version_ids=…)`、`unique_propositions`、`proposition_mappings`、`adjudications(stage='PROPOSITION', SUBMITTED, unique_proposition_set_id)`、`task_documents.active_unique_prop_set_id=新集 id`、`doc_state='RELATION_ANNOTATING'`、任务投影；审计 `PROPOSITION_ADJUDICATION` SUCCESS；幂等 scope `PROPOSITION_ADJUDICATION`、scopeKey `String(taskDocumentId)`。
+- 无 `snapshotId/snapshotHash`（命题裁定不冻结快照；快照仅在 E12 关系裁定提交时生成）。
+
+422 校验失败 `data` 形状（统一约定）：
+
+- 条目/动作/理由/命题区间类（`AdjudicationService.validateItems` 等）：`data = { issues: ValidationIssue[] }`，顶层 `bizCode = issues[0].bizCode`。`ValidationIssue` 基字段（表 6-4b）：`{bizCode(必填), itemKey?, targetKey?, path?, field?, detail?, minLength?, actualLength?}`；动作类 issue 允许附加 `action?: string`。`itemKey` = 请求条目里的 `targetKey`；`targetKey` = 被判定/引用的候选键（可与 itemKey 不同，如 RESOLVE_RELABEL 引用的键）。
+- 关系结构类（`RelationValidator.validate(stage:'F4', mode:'SUBMIT')` 失败）：`data = ValidationReport{ok:false, issues: ValidationIssue[], warnings, normalizedRelations}`（顶层 `bizCode = issues[0].bizCode`）。
+- 图示/角色类（`DiagramConsistencyChecker.check(stage:'F4')` 失败）：`data = DiagramCheckReport{consistent:false, failedChecks:[...], isolated, missingEdges, dangling, roleGraph, checks, diagramHash, bizCode, ...}`；顶层 `bizCode = report.bizCode`（优先级 `VALIDATION_EMPTY_RELATION_NOT_DECLARED` > `VALIDATION_ROLE_GRAPH_INVALID` > `VALIDATION_DIAGRAM_INCONSISTENT`）。
+- 例：TC-UC12-11（理由过短）→ `422 VALIDATION_REASON_TOO_SHORT`，`data.issues[0] = {bizCode:'VALIDATION_REASON_TOO_SHORT', itemKey, field:'reason', minLength:10, actualLength:2, detail?}`。
+- TC-UC12-16（AUTO_PASS 携带 reason → `422 VALIDATION_ACTION_NOT_ALLOWED`）：`data.issues[0] = {bizCode:'VALIDATION_ACTION_NOT_ALLOWED', itemKey:<请求条目 targetKey>, targetKey:<同上>, field:'reason', detail:'AUTO_PASS 不允许携带 reason', action:'AUTO_PASS', reason:'must be empty'}`；顶层 `bizCode='VALIDATION_ACTION_NOT_ALLOWED'`、HTTP 422、`code:422`；`action`/`reason` 为动作类 issue 可选扩展键（非表 6-4b `ValidationIssue` 基字段），qa 记 `tests/GAPS.md`（GAP-003）跟踪，主判据为 `HTTP 422 + code:422 + bizCode + issues[0].itemKey` + 回滚 DB 断言 + 审计 `RELATION_ADJUDICATION/FAILED`。
+- 其余动作非法（TC-UC12-17g：PROPOSITION 条目用 `RESOLVE_RELABEL`）：`{bizCode:'VALIDATION_ACTION_NOT_ALLOWED', itemKey, targetKey, field:'action', action:'RESOLVE_RELABEL', detail}`（不带 `reason` 固定键）；整个事务回滚、无幂等记录、审计 `RELATION_ADJUDICATION/FAILED`。
+
+### 2.5 `GET /admin/audit-logs` 新返回（已确认）
+
+- 查询新列：`SELECT a.id, a.event_type, a.action, a.operator_id, u.display_name AS operator_name, a.operator_role, a.task_id, a.task_document_id, a.entity_type, a.entity_id, a.before_json, a.after_json, a.result, a.trace_id, a.ip, a.created_at FROM audit_logs a LEFT JOIN users u ON u.id=a.operator_id ORDER BY a.id DESC LIMIT ? OFFSET ?`。
+- items 新形：`{id, eventType, action, operatorId, operatorName, operatorRole, taskId, taskDocumentId, entityType, entityId, before, after, result, traceId, ip, createdAt}`（JSON 解析 before_json/after_json），保留 `{items,total,page,pageSize}`；可选过滤 `eventType/result/taskId/operatorId`；与 db 切表/写入同批切换。
+
+### 2.6 与 kernel 的最终接口对齐（KD-Q1 已冻结）
+
+- `kernel/http`：`BIZ_CODE_HTTP`（59 码冻结 + 待补第 60 码 `GONE_USE_VERSIONED_ANNOTATION_API`→410）、`httpStatusOf(bizCode)`（未知码抛 `Error`）、`DomainError(status, bizCode, data?)`（class；构造校验 `status===httpStatusOf(bizCode)`）、`ServiceResult.ok(data, traceId?)` / `ServiceResult.fail(httpStatus, bizCode, message?, data?, traceId?)`、`newTraceId()`（32 位小写 hex）、`send(res, resultOrError, traceId)`（ok/失败/DomainError/普通 Error→500 四分支）、`traceMiddleware`（入站 `X-Trace-Id` 合法 32 hex 则复用）、`runWithTrace`/`getCurrentTraceId`、`notFoundHandler`（404 `bizCode:'NOT_FOUND_TASK'`、`data:{method,path}`）、`errorHandler`。`ServiceResult` 成功 `{ok:true, code:0, bizCode:'OK', message, data, traceId}`，失败 `{ok:false, httpStatus, code(=httpStatus), bizCode, message, data, traceId}`。
+- `kernel/tx`：`createTxKernel(pool)` → `{withTransaction(fn), idempotencyStore:{find(tx,{scope,scopeKey,idemKey}), save(tx,{scope,scopeKey,idemKey,requestHash,resultJson})}}`；`withTransaction` 回调抛错（含 `DomainError`）回滚并重抛、返回 `ok:false` 回滚不抛、否则提交；`assertIdempotencyKey`（1–64 字符，否则 422 `VALIDATION_IDEMPOTENCY_KEY_REQUIRED` `{field:'idempotencyKey'}`）；`requestHash({operatorId, taskId, documentId, cmd})` = `sha256(canonicalStringify({operatorId,taskId,documentId,cmd}))`（64 位小写 hex，`cmd` 整体含 `idempotencyKey`；必须复用 kernel 函数，`find` 比对与 `save` 写入同一 hash；`find` 先于状态/版本守卫）；`assertVersion(field, expected, current)`（失配抛 409 `CONFLICT_VERSION_STALE{expected,current,field}`）；`IDEMPOTENCY_SCOPES` 7 值，scopeKey 映射：`PROPOSITION_FINALIZE/RELATION_VERSION_SUBMIT/PROPOSITION_ADJUDICATION/RELATION_ADJUDICATION → String(taskDocumentId)`、`EXPORT → String(taskId)`、`GUIDE_PUBLISH → String(guidelineVersionId)`、`PRACTICE_PUBLISH → String(practiceId)`；`save` 唯一键 1062 同 hash 直接 resolve、异 hash 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED`。
+- `kernel/identity`：`createPermissionService({pool, taskAccessPort})`、`ACCESS_ACTIONS`（8 值：`OPEN, SAVE_DRAFT, SUBMIT, REVISE_PROPOSITION_SET, ANNOTATE, MANAGE, EXPORT, VIEW`）、`ACCESS_REASONS`（5 值：`NOT_MEMBER, NOT_ADJUDICATOR, NOT_ANNOTATOR, INDEPENDENCE, NOT_CREATOR`）；7 方法 `assertCanAdjudicate/assertCanAnnotate/assertTaskMember/assertCanManageTask/assertCanCreateTask/assertCanExport/assertGuideAdmin`，入参统一 `({userId, taskId?, documentId?, ... , inTx?})`（`assertCanAnnotate` 的 `action` 缺省 `'ANNOTATE'`；`assertTaskMember` 的 `action` 缺省 `'VIEW'`）；预检返回 `Promise<ServiceResult<T>>`（失败 resolve 失败对象），`inTx:true` 失败抛 `DomainError`；失败 `data={reason, conflictRole}`（无则 null）；权限口径见 §2.1。
+- `TaskAccessPort`（声明在 `server/kernel/identity/taskAccessPort.js`，由 task 模块实现并在 `server/container.js` 注入）：仅两方法，无 `isTaskCreator`：
+  - `resolveTaskDocumentId(taskId, documentId) → Promise<number|null>`：`SELECT id FROM task_documents WHERE task_id=? AND document_id=?`；null 由 `PermissionService` 映射 404 `NOT_FOUND_TASK_DOCUMENT`（kernel 调 `check` 前先解析；`check` 仍做防御性兜底）。
+  - `check(userId, taskDocumentId, action) → Promise<AccessDecision>`：`AccessDecision = {allowed, reason: AccessReason|null, conflictRole:'ANNOTATOR'|null, docState, docVersion, taskStatus, roundNo}`，`taskStatus` 由 task 模块按 `task_documents.task_id` 查 `tasks.status` 返回；`allowed:true` 时 `reason:null, conflictRole:null`。
+  - `action` 语义：`'VIEW'`（成员 ANNOTATOR/ADJUDICATOR → allowed，否则 `NOT_MEMBER`）；`'ANNOTATE'`（成员且 `member_role='ANNOTATOR'`，否则 `NOT_MEMBER`/`NOT_ANNOTATOR`）；`'OPEN'|'SAVE_DRAFT'|'SUBMIT'|'REVISE_PROPOSITION_SET'`（成员且 `member_role='ADJUDICATOR'`，否则 `NOT_MEMBER`/`NOT_ADJUDICATOR`；该用户曾/正在本文书任 ANNOTATOR（`annotation_versions.annotator_id=userId` 有记录或脏数据成员行）→ `allowed:false, reason:'INDEPENDENCE', conflictRole:'ANNOTATOR'`；优先级 `NOT_MEMBER → NOT_ADJUDICATOR → INDEPENDENCE`）；`'MANAGE'`/`'EXPORT'`（kernel 7 方法均账号级不调用 `check` 这两 action；`check` 仍实现文档级防御：`allowed` 仅当 `userId===tasks.created_by`，否则 `NOT_CREATOR`，不决定授权结果）。
+- `kernel/audit`：`createAuditService({pool})` → `{record(tx,event)→{auditId}, recordDeniedOutsideTx(conn,event), recordOutsideTx(conn,event)}`、`createAuditRepo()`、`AUDIT_EVENT_TYPES`（10 值）、`AUDIT_RESULTS`（4 值）；`record` DB 异常上抛不吞；`recordDeniedOutsideTx/recordOutsideTx` 内部 catch 仅 `console.error` 不阻断；`AuditEvent` 13 字段（`traceId` 可选、`entityType` 必填 ≤32、`action` ≤64；`traceId` 兜底顺序 `event.traceId → getCurrentTraceId() → 32-hex`）；列映射 `eventType→event_type … traceId→trace_id`。
+- `kernel/snapshot`：`createSnapshotService({pool})` → `{freeze(tx, source), loadByUniqueRelationSet(conn, id), findActiveByDocument(conn, taskDocumentId)}`；`SnapshotSource` 9 字段（含 `frozenBy:number`）；`freeze` 只 INSERT/SELECT，`UNIQUE(unique_relation_set_id)` 命中/1062 → `reused:true`，缺唯一集/1452 → 404 `NOT_FOUND_UNIQUE_SET`；`snapshot_json` 恒含 `diagramHash`、`contentHash` 输入含 `diagramHash`；`SnapshotVO` 10 字段。
+- `server/domain/{proposition,relation,diagram,granularity}`：`OverlapPolicy/PropositionMappingPolicy/CharRange`、`RelationValidator.validate/computeKey/detectDuplicates/detectJmConflicts/validateNestingAndLogic/validateType`、`RelationKeyPolicy`、`DiagramConsistencyChecker.check/deriveRoles`、`computePropositionGranularity/computeRelationStructureGranularity`；按 kernel KD-Q1/KD-Q2 的 JSDoc 字段（`ValidationIssue.bizCode`、`DiagramCheckReport.failedChecks/bizCode`、`GranularityReport`、`ConflictResult`、`MappingResult`）调用；F3/F4 失败均返回报告由 service 转 422/警告。
+- **唯一需 kernel 补的缺口**：`BIZ_CODE_HTTP` 加入 `GONE_USE_VERSIONED_ANNOTATION_API`（→410，第 60 码，B2 已裁决）并加入 `http.test.js`；补登记前旧 annotations 410 批不启用。
 
 ## 3. 核心流程与状态机约束
 
 ### 3.1 四阶段与事件（设计 §5.1、表 5-1/5-2）
 - 主链：命题标注（E02 `PROPOSITION_DRAFT_SAVED`、E03 `PROPOSITION_FINALIZED`）→ 命题裁定（E04 `PROPOSITION_ADJUDICATION_OPENED`、E05 `PROPOSITION_FINALIZE_REOPENED`、E06 `PROPOSITION_FINALIZE_RELOCKED`、E07 `PROPOSITION_ADJUDICATION_SUBMITTED`）→ 关系标注（E09 `RELATION_ANNOTATION_STARTED`、E10 `RELATION_VERSION_SUBMITTED`、E15 `RELATION_DRAFT_SAVED`）→ 关系裁定（E11 `RELATION_ADJUDICATION_OPENED`、E12 `RELATION_ADJUDICATION_SUBMITTED`）；另 E01 `TASK_SUBMITTED`、E08 `PROPOSITION_SET_REVISED`、E13 `TASK_EXPORTED`、E14 `TASK_TERMINATED`。
 - 任务 9 态 `tasks.status`：DRAFT、PENDING_ANNOTATION、ANNOTATING、PENDING_PROPOSITION_ADJUDICATION、RELATION_ANNOTATING、PENDING_RELATION_ADJUDICATION、ADJUDICATED、EXPORTED、TERMINATED。
-- 文书 11 态 `task_documents.doc_state`：PENDING_ANNOTATION、PROPOSITION_ANNOTATING、PENDING_PROPOSITION_ADJUDICATION、PROPOSITION_ADJUDICATING、PROP_ADJ_SUSPENDED、RELATION_ANNOTATING、PENDING_RELATION_ADJUDICATION、RELATION_ADJUDICATING、ADJUDICATED、EXPORTED、TERMINATED；任务态由文书态按表 5-1 映射规则同事务投影（最落后阶段；DRAFT 仅 E01 前存在）。
+- 文书 11 态 `task_documents.doc_state`：PENDING_ANNOTATION、PROPOSITION_ANNOTATING、PENDING_PROPOSITION_ADJUDICATION、PROPOSITION_ADJUDICATING、PROP_ADJ_SUSPENDED、RELATION_ANNOTATING、PENDING_RELATION_ADJUDICATION、RELATION_ADJUDICATING、ADJUDICATED、EXPORTED、TERMINATED；任务态由文书态按表 5-1 映射规则同事务投影（最落后阶段；DRAFT 仅 E01 前存在，`INSERT tasks(status='DRAFT')` 为例外）。
 - 子状态：`relations.status ∈ {ACTIVE, PENDING_RELABEL, PENDING_TIE, REJECTED}`；`expert_referrals.status ∈ {PENDING, SUSPENDED, RESOLVED, WITHDRAWN}`；`annotation_versions.status ∈ {DRAFT, SUBMITTED, FROZEN, SUPERSEDED}`；`adjudications.status ∈ {DRAFT, SUBMITTED, SUSPENDED, SUPERSEDED}`；`unique_*_sets.status ∈ {FORMED, SUPERSEDED}`。
 
 ### 3.2 状态唯一写入口
-- 仅 `task` 模块 `WorkflowPort.apply(tx, taskDocumentId, event, actor, payload?:{setId?}) → {taskDocumentId, docStatus, taskStatus, docVersion}` 可写 `tasks.status` / `task_documents.doc_state`；非法迁移 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`。
-- annotation / adjudication / export 在各自业务事务内调用 `WorkflowPort.apply`；除 task 模块 WorkflowPort 实现外，全仓库不得出现 `UPDATE tasks/task_documents` 的状态赋值。
-- 守卫要点：E01 需 ≥1 文书、每文书 ≥1 ANNOTATOR 且恰 1 ADJUDICATOR、无兼任、指南 PUBLISHED；E03/E10 全部标注版本 FROZEN/SUBMITTED（单版本视为已齐）；E11 首存草稿触发，`submit` 无草稿 409 `CONFLICT_DRAFT_NOT_FOUND`；关系裁定阶段迟到版本一律 409 `CONFLICT_STATE_NOT_RELATION_ANNOTATING`；打开工作台只读不触发 OPENED；E13 逐文书推 `EXPORTED`；E14 仅草稿/待标注且无定版/提交/裁定/导出数据。
+- 仅 `task` 模块 `WorkflowPort.apply(tx, taskDocumentId, event, actor, payload?:{setId?}) → {taskDocumentId, docStatus, taskStatus, docVersion}` 可写 `tasks.status` / `task_documents.doc_state`；非法迁移 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`。`WorkflowPort.resetToDraft(tx, taskId, actor)` 为 reset 专用辅助（**不新增 DocEvent**，仍只命中 WorkflowPort）；任务创建 `INSERT tasks(status='DRAFT')` 为唯一显式例外（仅 INSERT）。
+- annotation / adjudication / export 在各自业务事务内调用 `WorkflowPort.apply`；除 task 模块 WorkflowPort 实现外，全仓库不得出现 `UPDATE tasks/task_documents` 的状态赋值（T6 删除 `routes/tasks.js:446` reset 旧实现）。
+- 守卫要点：E01 需 DRAFT、≥1 文书、每文书 ≥1 ANNOTATOR 且恰 1 ADJUDICATOR、无兼任、指南 PUBLISHED（FAILED 码见 §2.2(a)）；E03/E10 全部标注版本 FROZEN/SUBMITTED（单版本视为已齐）；E11 首存草稿触发，`submit` 无草稿 409 `CONFLICT_DRAFT_NOT_FOUND`；关系裁定阶段迟到版本一律 409 `CONFLICT_STATE_NOT_RELATION_ADJUDICATING`；打开工作台只读不触发 OPENED；E13 逐文书推 `EXPORTED`；E14 仅 DRAFT/PENDING_ANNOTATION 且无 FROZEN/SUBMITTED 版本、无裁定行、无导出/快照数据；`reset` 同 E14 守卫，只删配置行不删结果表。
 - `TaskDocumentQueryPort.switchActivePropositionSet/switchActiveRelationSet` 只切指针不改 `doc_state`；E08 `PROPOSITION_SET_REVISED` 只切活动唯一命题集指针。
 
 ### 3.3 结果集所有权与 AnnotationResultPort（ADR-05/07）
@@ -69,85 +292,141 @@
 
 ### 3.4 幂等、乐观锁、权限、审计、响应（ADR-06、§6.1/6.8）
 - 校验次序固定：认证 401 → 权限预检 403 → 幂等键格式 422 → 开事务/锁 `task_documents` FOR UPDATE → 权限复检 403 → 幂等查找（先于状态/版本）→ 状态/版本 409 → 阻断集合 409 → 条目/结构校验 422 → 图示/角色硬校验 422 → 落库/快照/状态迁移/审计 → 提交。
-- 幂等：提交类（`submitRelationVersion`、`finalizePropositionVersion`、`submitPropositionAdjudication`、`submitRelationAdjudication`、`ExportService.export`）必带 `Idempotency-Key`（≤64，缺失/超长 422 `VALIDATION_IDEMPOTENCY_KEY_REQUIRED`）；同 key 同 hash → 200 `replayed:true`（即使已裁定）；异 hash → 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED`；失败回滚不写记录；草稿/修订/布局用 `baseVersion` / `baseRevisionNo` / `expectedDocVersion` / `basedOnVersionIds` 乐观锁，失配 409 `CONFLICT_VERSION_STALE`，版本集合变化 409 `CONFLICT_NEW_VERSION_ARRIVED`。
-- 权限：入口预检与事务内复检各一次 `PermissionService`（kernel，注入 `TaskAccessPort.check`）；403 `FORBIDDEN_NOT_MEMBER` / `FORBIDDEN_NOT_ADJUDICATOR` / `FORBIDDEN_INDEPENDENCE` / `FORBIDDEN_NOT_ANNOTATOR` / `FORBIDDEN_NOT_CREATOR` / `FORBIDDEN_CANNOT_EXPORT` / `FORBIDDEN_NOT_GUIDE_ADMIN`；成员唯一键与 `adjudicator_slot` 兜底；拥有 FROZEN/SUBMITTED 数据成员改派 409 `CONFLICT_OWNER_LOCKED`。
-- 审计：成功事件同事务 `AuditService.record(tx, event)`；失败/拒绝/只读查阅用独立连接 `recordDeniedOutsideTx` / `recordOutsideTx(pool, event)`；9 类事件 `GUIDELINE、MEMBER_PERMISSION、TASK_TERMINATE、PROPOSITION_FINALIZE、PROPOSITION_ADJUDICATION、RELATION_ADJUDICATION、EXPERT_BACKFILL、EXPORT、RESULT_VIEW` + `ACCESS_DENIED`；`result`：SUCCESS / REJECTED（仅 409 `CONFLICT_PENDING_ITEMS`）/ FAILED（422、500）/ DENIED（401、403、其余 409）；401/403 用 `ACCESS_DENIED`。
-- 响应信封：`{code, bizCode, message, data, traceId}`；成功一律 HTTP 200 + `code:0` + `bizCode:'OK'`；失败 `code` = HTTP 状态码；错误映射唯一出口 `kernel/http/errors.js`；旧 `utils/response.js` 的 `fail()` 默认 200 不用于新模块。
+- 幂等：提交类（`submitRelationVersion`、`finalizePropositionVersion`、`submitPropositionAdjudication`、`submitRelationAdjudication`、`ExportService.export`）必带 `Idempotency-Key`（≤64，缺失/超长 422 `VALIDATION_IDEMPOTENCY_KEY_REQUIRED`）；同 key 同 hash → 200 `replayed:true`（即使已裁定）；异 hash → 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED`；失败回滚不写记录；草稿/修订/布局用 `baseVersion` / `baseRevisionNo` / `expectedDocVersion` / `basedOnVersionIds` 乐观锁，失配 409 `CONFLICT_VERSION_STALE`，版本集合变化 409 `CONFLICT_NEW_VERSION_ARRIVED`。`GUIDE_PUBLISH` 可选幂等键；任务 CRUD/submit/terminate/reset、members、documents、annotation diagram 不写幂等表。
+- 权限：入口预检与事务内复检各一次 `PermissionService`（kernel，注入 `TaskAccessPort`）；403 `FORBIDDEN_NOT_MEMBER` / `FORBIDDEN_NOT_ADJUDICATOR` / `FORBIDDEN_INDEPENDENCE` / `FORBIDDEN_NOT_ANNOTATOR` / `FORBIDDEN_NOT_CREATOR` / `FORBIDDEN_CANNOT_EXPORT` / `FORBIDDEN_NOT_GUIDE_ADMIN`；账号级口径见 §2.1（`assertCanManageTask/assertCanExport` 不按 `tasks.created_by` 逐任务校验）；成员唯一键与 `adjudicator_slot` 兜底；拥有 FROZEN/SUBMITTED 数据成员改派 409 `CONFLICT_OWNER_LOCKED`。
+- 审计：成功事件同事务 `AuditService.record(tx, event)`；失败/拒绝用 `recordDeniedOutsideTx(pool, event)`；只读查阅（`GET …/result`、`GET /exports/:exportId/download`）用 `recordOutsideTx(pool, event)`；10 类事件 `GUIDELINE、MEMBER_PERMISSION、TASK_TERMINATE、PROPOSITION_FINALIZE、PROPOSITION_ADJUDICATION、RELATION_ADJUDICATION、EXPERT_BACKFILL、EXPORT、RESULT_VIEW` + `ACCESS_DENIED`；`result`：SUCCESS / REJECTED（仅 409 `CONFLICT_PENDING_ITEMS`）/ FAILED（422、500）/ DENIED（401、403、其余 409）；401/403 用 `ACCESS_DENIED` / `action:'access.denied'` / `DENIED`；`traceId=req.traceId`、`ip=req.ip`。
+- 响应信封：`{code, bizCode, message, data, traceId}`；成功一律 HTTP 200 + `code:0` + `bizCode:'OK'`；失败 `code` = HTTP 状态码；错误映射唯一出口 `kernel/http/errors.js`；旧 `utils/response.js` 的 `fail()` 默认 200 不用于新模块；保留路由 P3 切统一信封（§2.1）。
 - 字符索引：UTF-16 码元闭开区间 `[start,end)`，以 `documents.text_length_utf16` 为基准；SQL 中禁止 `CHAR_LENGTH/SUBSTRING` 计算索引。
 - 事务：mysql2 连接上的 `withTransaction(fn)`；repo 只收 `tx`；关键写路径先 `SELECT … FOR UPDATE` 锁 `task_documents`。
+
+### 3.5 旧路由 `audit_logs` 读写与 `users` 注销改造（已确认，与 db 切表同批）
+
+| 位置（现状） | 改造（归属 backend-modules） | 事件/动作 | 时点 |
+| --- | --- | --- | --- |
+| `server/routes/admin.js:94`（`PUT /admin/users/:id/creator`） | `withTransaction` 包 roles 更新 + `auditService.record(tx, {eventType:'MEMBER_PERMISSION', action: grant?'user.creator.grant':'user.creator.revoke', operatorId, operatorRole:'admin', entityType:'user', entityId:targetId, before:{roles:oldRoles}, after:{roles}, result:'SUCCESS', traceId, ip})`；按 I-10 同事务不吞（失败回滚→500 `INTERNAL_ERROR`） | `MEMBER_PERMISSION` / `user.creator.grant\|revoke` | 与 db 新 `audit_logs` 列生效/`DB_NAME` 切 v2 同批（P2 入口；不晚于切表）。切表前仍连旧库则保留旧实现 |
+| `server/routes/admin.js:206`（`POST /admin/users/:id/deactivate`） | 改 `auditService.record(tx, {eventType:'MEMBER_PERMISSION', action:'user.deactivate', …, before:{username, status}, after:{status:0}, …})`；移除旧列 SQL；管理员不可注销（422 `VALIDATION_ACTION_NOT_ALLOWED`）；仅 `UPDATE users SET status=0` | `MEMBER_PERMISSION` / `user.deactivate` | 同上 |
+| `server/routes/admin.js:129-135`（`GET /admin/audit-logs`） | 改查新列（§2.5），保留 `{items,total,page,pageSize}`，可选过滤 | 只读查询 | 同上（与写入同批，避免新行查不出/旧列报错） |
+| `server/routes/tasks.js:446`（`POST /tasks/:id/reset`） | T6 迁入 task 模块并删除旧实现；新实现 `auditService.record(tx, {eventType:'MEMBER_PERMISSION', action:'task.reset', operatorId, operatorRole, taskId, entityType:'task', entityId:taskId, before:{status, docCount}, after:{status:'DRAFT'}, result:'SUCCESS', traceId, ip})` | `MEMBER_PERMISSION` / `task.reset` | 与 T6 同批；不得晚于 db 切表 |
+| `server/routes/users.js` `deactivateUserAccount`（:107-208） | 改为仅 `UPDATE users SET status=0 WHERE id=?`（不删任何业务数据、不改 username）；本人注销审计 `MEMBER_PERMISSION` / `user.deactivate.self` | `MEMBER_PERMISSION` / `user.deactivate.self` | 与旧 audit 改造/db 切表同批（旧表名在 v2 不存在） |
+| `PUT /admin/users/:id/can-export`（新增） | body `{grant:boolean}`；`UPDATE users SET can_export=?` 与审计同事务；响应 `{ok, userId, canExport}` | `MEMBER_PERMISSION` / `user.can-export.grant\|revoke` | P2/P3（随 admin 改造同批） |
+
+- 归属：`routes/admin.js`、`routes/tasks.js`、`routes/users.js` 的过渡改造由 backend-modules 执行；`kernel/audit` 只提供 `AuditService`/`AuditRepo`，不碰路由文件。**在 `DB_NAME` 仍为旧库 `argument_annotator` 期间保留旧列实现**。
+- 旧路由还引用 v2 库不存在的旧结构（`tasks.source_text/is_created/annotation_submitted/adjudicated/final_annotation_version_id/labels_json`、`labels`、`task_assignees`、`task_adjudicators`、`exports.download_url`、`teaching_practices`、`audit_logs` 旧列）；**`DB_NAME` 切 v2 必须与 backend P2 模块路由切换、本表改造同批**，否则旧路由将 500（见 §6.2 R-08）。
+
+### 3.6 端点 → 审计事件映射（冻结，供 qa/文档）
+
+统一规则（I-10 + 代码 6-1 + KD-Q1）：401/403 → `ACCESS_DENIED` / `action:'access.denied'` / `result:'DENIED'`（外置）；业务事件 409 `CONFLICT_PENDING_ITEMS` → `REJECTED`；422/500 → 业务事件类型 + `FAILED`；其余 409（状态/版本/草稿缺失/未形成/幂等异 hash 等）→ 业务事件类型 + `DENIED`。成功 `record(tx)` 同事务；失败/拒绝 `recordDeniedOutsideTx(pool)`；只读查阅 `recordOutsideTx(pool)`。业务事件类型仅取 10 个枚举；**标注类（命题/关系草稿保存、关系版本提交、标注布局）除 401/403 外不写审计**。
+
+| 端点/操作 | 成功（eventType / action） | 业务失败/拒绝（eventType / result） | 备注 |
+| --- | --- | --- | --- |
+| `POST /guides`、`POST /guides/:versionId/publish`、`PATCH /guides/:versionId/element-types/:typeId`、`POST /guides/:versionId/disable` | `GUIDELINE` / `guideline.import`、`guideline.publish`、`guideline.element-type.update`、`guideline.disable` | `GUIDELINE`（409 `DENIED`、422 `FAILED`） | 401/403 → ACCESS_DENIED |
+| `PUT /tasks/:taskId/documents/:documentId/members` | `MEMBER_PERMISSION` / `member.update` | `MEMBER_PERMISSION`（409 `DENIED`、422 `FAILED`） | 同上 |
+| `PUT /tasks/:taskId`（专家开关/期限变更）、`POST /tasks/:taskId/reset` | `MEMBER_PERMISSION` / `task.expert-switch.update`、`task.reset` | `MEMBER_PERMISSION`（409 `DENIED`、422 `FAILED`） | 仅确有字段变更时写 |
+| `POST /tasks/:taskId/terminate` | `TASK_TERMINATE` / `task.terminate` | `TASK_TERMINATE`（409 `DENIED`、422 `FAILED`） | — |
+| `PUT /admin/users/:id/creator`、`PUT /admin/users/:id/can-export`、`POST /admin/users/:id/deactivate`、`POST /users/me/deactivate` | `MEMBER_PERMISSION` / `user.creator.grant\|revoke`、`user.can-export.grant\|revoke`、`user.deactivate`、`user.deactivate.self` | `MEMBER_PERMISSION`（409/422 按映射） | 审计改造见 §3.5 |
+| `POST …/proposition-versions/finalize` | `PROPOSITION_FINALIZE` / `proposition.finalize` | `PROPOSITION_FINALIZE`（409 `DENIED`、422 `FAILED`） | 401/403 → ACCESS_DENIED |
+| `POST …/proposition-adjudication/reopen-personal-finalization` | `PROPOSITION_FINALIZE` / `proposition.adjudication.reopen` | `PROPOSITION_FINALIZE`（409 `DENIED`、422 `FAILED`） | — |
+| `PUT …/proposition-adjudication/draft`、`POST …/proposition-adjudication/submit` | `PROPOSITION_ADJUDICATION` / `proposition.adjudication.draft`、`proposition.adjudication.submit` | `PROPOSITION_ADJUDICATION`（409 pending → `REJECTED`；其它 409 → `DENIED`；422/500 → `FAILED`） | `GET …/workspace` 只读不写审计 |
+| `PUT …/relation-adjudication/draft`、`POST …/relation-adjudication/proposition-revisions`、`PUT …/relation-adjudication/diagram` | `RELATION_ADJUDICATION` / `relation.adjudication.draft`、`relation.adjudication.revise-propositions`、`relation.adjudication.diagram` | `RELATION_ADJUDICATION`（409 pending → `REJECTED`；其它 409 → `DENIED`；422/500 → `FAILED`） | `GET …/workspace` 只读不写审计 |
+| `POST …/relation-adjudication/submit` | `RELATION_ADJUDICATION` / `relation.adjudication.submit`（`SUCCESS`） | `RELATION_ADJUDICATION` / `relation.adjudication.rejected`（409 pending → `REJECTED`；其它 409 → `DENIED`；422/500 → `FAILED`）；401/403 → `ACCESS_DENIED` / `access.denied` / `DENIED` | action 名与代码 6-1 一致，qa 可精确断言 |
+| `POST …/relation-adjudication/expert-referrals` | `EXPERT_BACKFILL` / `expert.referral.create\|backfill\|withdraw` | `EXPERT_BACKFILL`（409 `DENIED`、422 `FAILED`） | — |
+| `POST /tasks/:taskId/exports` | `EXPORT` / `export.create` | `EXPORT`（409 `DENIED`（含 `CONFLICT_EXPORT_TASK_NOT_READY`）、422 `FAILED`） | — |
+| `GET /exports/:exportId/download` | `RESULT_VIEW` / `export.download`（`recordOutsideTx`） | `RESULT_VIEW`（403 → ACCESS_DENIED/DENIED；404/409 → `RESULT_VIEW`/`DENIED`，外置） | 下载受控，不读静态目录 |
+| `GET /tasks/:taskId/documents/:documentId/result` | `RESULT_VIEW` / `result.view`（`recordOutsideTx`） | `RESULT_VIEW`（409 `CONFLICT_RESULT_NOT_AVAILABLE` → `DENIED`，外置）；403 → ACCESS_DENIED | — |
+| 标注类（`GET/PUT …/proposition-versions/current`、`GET/PUT …/relation-versions/current`、`POST …/relation-versions/submit`、`PUT …/annotation-diagram`） | 不写业务审计 | 不写业务审计（仅 401/403 → `ACCESS_DENIED` / `access.denied` / `DENIED`） | 幂等/状态机自守 |
+| 任务 CRUD / E01（`POST /tasks`、`GET/PUT /tasks/:taskId`、`POST /tasks/:taskId/submit`）、`GET /tasks`、`GET /tasks/my`、文档解析/导入/更正 reason、`GET …/review`、`GET /guides*`、`GET /labels`、`GET /tasks/:taskId/labels` | 不写业务审计 | 不写业务审计（仅 401/403 → `ACCESS_DENIED` / `access.denied` / `DENIED`） | 10 类事件无对应 |
 
 ## 4. 分期实施计划（P1–P4）
 
 > P1 主角为 db-migration / kernel-domain，本模块以"保持可启动、旧查询可读、路由挂载不破"为主；P2–P3 为本模块主战场；P4 为教学。
 
-| 阶段 | 本模块工作 | 对应 RID / UC / TC | 依赖与未决 |
+| 阶段 | 本模块工作 | 对应 RID / UC / TC | 依赖与已裁决前置 |
 | --- | --- | --- | --- |
-| P1 数据模型与基础设施 | 不动业务逻辑；核对 `app.js` 挂载在新表结构下仍可启动；为旧路由提供只读适配（若 db-migration 保留旧表/旧列只读或兼容视图）；确认 `labels` 10 行 → v1.2 `guideline_element_types` 种子可查询；旧 `/exports` 静态目录在 P1 暂留（P3 移除） | 设计 §8.1 P1 验收：`/health`、登录、任务列表、旧标注只读显示、v1.2 种子可查；BR-01～04 种子 | 依赖 db-migration 是否保留旧表只读/兼容视图（否则旧路由在 P1 即失效，待确认）；依赖 kernel-domain 的最小 `kernel/http` 与 `db` 连接约定 |
-| P2 四阶段状态机与服务层 | ① task：`WorkflowPort.apply` + 15 个 DocEvent + 9 态/11 态投影；`TaskDocumentQueryPort`、`TaskAccessPort`、`AssignmentPolicy`、`DocumentService`、成员接口 `/tasks/:taskId/documents/:documentId/members`；② guide：`GuideService` 四个方法 + `GuideQueryPort`，`labels` 写接口 410；③ annotation：`AnnotationService` 命题/关系版本 current/finalize/submit、`AnnotationRepo` 族、`AnnotationResultPort` 骨架；④ adjudication：`api→service→repo` 拆分、工作台 GET 与草稿 PUT（UC-11/UC-12 workspace/draft）、命题裁定 submit 形成唯一命题集；旧裁定路由 410 + `replacementEndpoints`；⑤ 旧任务级分配接口 410、旧任务 reset 收紧、旧 annotations 路径 410（旧 `POST /exports` 410 随 P3 新导出端点同批启用，避免导出空窗） | F1（RID-F1-01～12，UC-01/02，BR-01～04）；F2（RID-F2-01～17，UC-03/03.1/05，BR-08～20/50）；F3（RID-F3-01～17，UC-06～09）；UC-11 前置；TC-UC11-10（命题裁定主链）、TC-UC12-01/07a/07b/08/14a/14b/15（状态与权限守卫） | 依赖 db-migration 全部 P1 表与 `documents/tasks/task_documents/task_document_members/guideline_*`；依赖 kernel-domain `withTransaction`、`IdempotencyStore`、`PermissionService/TaskAccessPort` 接口、`AuditService`、`domain/*`、`kernel/http/errors`；**前端同步切换新接口**（frontend-dev）否则 P2 页面不可用；旧 annotations 410 的 bizCode 待确认；任务 CRUD/terminate/成员接口路径与 DTO 未注册待确认 |
-| P3 裁定硬校验、权限、快照与导出 | ① task：`TaskAccessPort`/`AssignmentPolicy` 全量接入、`TaskMemberRepo` 硬删除+审计；② adjudication：`getRelationWorkspace`/`saveRelationDecisions`/`submitRelationAdjudication` 全套（`PendingBlockChecker`、`validateItems`、`F4` 硬校验、`commitUniqueRelationSet`、`DiagramConsistencyChecker`、`buildFinalSnapshotSource`、`SnapshotService.freeze`、`IdempotencyStore`、`AuditService`）、`revisePropositionSet` + `RESOLVE_RELABEL` 清零、`saveWorkbenchDiagram`、`ExpertReferralService`；③ export：`ExportService.export/listExports/download`（只读快照、任务级、幂等、`CONFLICT_EXPORT_TASK_NOT_READY`）、`ResultQueryService.getFinalResult`（`RESULT_VIEW`）、启用旧 `POST /exports` 410；④ 移除 `app.js` 静态 `/exports` 与 `utils/finalVersion.js`；⑤ 全路由接 `PermissionService` 与 `kernel/http` 统一信封/错误码 | F4（RID-F4-01～14，UC-10～13，BR-44～60/81～84）；F5（RID-F5-01～12，UC-14/15，BR-61～68）；F3 相关（RID-F3-14/15）；TC-UC12-01～17 全部、TC-UC11-10、TC-UC14-12/13、TC-UC09-01 | 依赖 kernel-domain `PermissionService`、`AuditService`、`SnapshotService`、`IdempotencyStore`、`domain/relation`、`domain/diagram`、`domain/proposition`、`domain/granularity`、`kernel/files`；依赖 db-migration `export_snapshots/idempotency_records/adjudications/adjudication_items/expert_referrals`；`/exports/:exportId/download` 的成员只读权限与 `FORBIDDEN_CANNOT_EXPORT` 口径待统一 |
-| P4 教学支持 | ① `server/modules/teaching/`：练习设计/标准答案版本/发布下架归档/临时副本、学生作答（复用共享 domain 规则与 `AnnotationQueryPort` 只读去标识）、机器差异只列不判、教师复评双轨、四维统计、10% 差异度提示、CSV/PDF 导出、针对性练习；② 仅写 `teaching_*` 独立表，加 teacher/student 与 `class_id` 校验；③ 旧 `teaching_practices` 归档 legacy | F6（RID-F6-01～20，UC-16～18，BR-69～80） | 依赖 db-migration P4 `teaching_*` DDL（设计主文未含表结构）；依赖 design 未注册的教学端点/DTO（待确认）；依赖 kernel-domain `domain/granularity` 与 `domain/*`；依赖外部班级数据只读（U-R3/范围外）；工期不足时按 RID 优先级裁剪，保 P1–P3 |
+| P1 数据模型与基础设施 | 不动业务写逻辑；`server/db.js` 默认库名改 `argument_annotator_v2`（1 行）；`server/.env.example` 示例更新（`DB_NAME=argument_annotator_v2`、`DB_USER=laas_app`）；**P1 运行期 `server/.env` 仍 `DB_NAME=argument_annotator`（旧库只读，旧页面可运行）**；v2 库仅用于新模块/qa `argument_annotator_v2_test`；`app.js` 在旧库连接下可启动核对；v2 表由 db/qa 在 `argument_annotator_v2_test` 引导验证，旧 `/exports` 静态目录暂留（P3 移除）；`GET /labels` 可直接读 v2 种子验证（正式切 `GuideQueryPort` 在 P2 T4） | 设计 §8.1 P1 验收：`/health`、登录、任务列表、旧标注只读显示、v1.2 种子可查；BR-01～04 种子 | 已裁决：P1 app 连旧库 `argument_annotator`，不依赖 db 在目标库保留旧表/兼容视图；db `schema_v2.sql`（27 表 + 种子 `#1` v1.2）与 kernel `db` 约定 |
+| P2 四阶段状态机与服务层 | ① task：`WorkflowPort.apply` + 15 DocEvent + 9 态/11 态投影、`WorkflowPort.resetToDraft`；`TaskDocumentQueryPort`、`TaskAccessPort`（`resolveTaskDocumentId` + `check`，含 `taskStatus`）、`AssignmentPolicy`、`DocumentService`、成员接口 `PUT …/members`、任务容器端点（§2.2(a)/(b)）、`GET /tasks/:taskId/labels`（经 `GuideQueryPort`）；② guide：`GuideService` 4 方法 + `GuideQueryPort`、`GET /guides`、`GET /guides/:versionId`、`GET /labels` 切 `GuideQueryPort`、`POST/DELETE /labels` 410；③ annotation：命题/关系版本 current/finalize/submit、`AnnotationRepo` 族、`AnnotationResultPort` 骨架、`PUT …/annotation-diagram`、新 `GET …/review`；④ adjudication：`api→service→repo` 拆分、命题裁定 workspace/draft/submit（形成唯一命题集，§2.4）、`reopen-personal-finalization`；旧裁定路由 410 + `replacementEndpoints`；⑤ 旧任务级分配接口 410、旧任务 reset 收紧（迁入 task 模块、`WorkflowPort.resetToDraft`）、旧 annotations **写路径** 410（`GONE_USE_VERSIONED_ANNOTATION_API`）；**旧 annotations 读路径与 `POST /exports` 不 410，继续供 P2 旧页使用**；⑥ 装配收口：`server/container.js`、`server/app.js` `createApp` 工厂与 kernel trace/404/500 挂载、旧 `audit_logs` 读写/`admin.js`/`users.js` deactivate 改造；**`DB_NAME` 切 `argument_annotator_v2` 与本项模块路由切换/审计改造同部署窗口（P2 入口）** | F1（RID-F1-01～12，UC-01/02，BR-01～04）；F2（RID-F2-01～17，UC-03/03.1/05，BR-08～20/50）；F3（RID-F3-01～17，UC-06～09）；UC-11 前置；TC-UC11-10（命题裁定主链）、TC-UC12-01/07a/07b/08/14a/14b/15（状态与权限守卫） | 依赖 db-migration `schema_v2.sql`（27 表 + 种子）+ 夹具 A/A′/B（`database/fixtures/`，固定 id）与 `checks_p2.sql`；依赖 kernel `withTransaction`/`IdempotencyStore`/`PermissionService`+`TaskAccessPort`/`AuditService`/`domain/*`/`http/errors`（含第 60 码）；前端同步切换新接口（T8/T9/T10/T13/T14/T19 清零后按 §2.3 启用对应 410）；§2.2 路径/DTO 已冻结 |
+| P3 裁定硬校验、权限、快照与导出 | ① task：`TaskAccessPort`/`AssignmentPolicy` 全量接入、`TaskMemberRepo` 硬删除 + 审计；② adjudication：`getRelationWorkspace`/`saveRelationDecisions`/`submitRelationAdjudication` 全套（`PendingBlockChecker`、`validateItems`、F4 硬校验、`commitUniqueRelationSet`、`DiagramConsistencyChecker`、`buildFinalSnapshotSource`、`SnapshotService.freeze`、`IdempotencyStore`、`AuditService`）、`revisePropositionSet` + `RESOLVE_RELABEL` 清零、`saveWorkbenchDiagram`、`ExpertReferralService`；③ export：`ExportService.export/listExports/download`（只读快照、任务级、幂等、`CONFLICT_EXPORT_TASK_NOT_READY`）、`ResultQueryService.getFinalResult`（`RESULT_VIEW`）、启用旧 `POST /exports` 410（与 T11 新导出端点同批）；④ 移除 `app.js` 静态 `/exports` 与 `utils/finalVersion.js`，清理 `utils/response.js` 引用后删除；⑤ 全路由接 `PermissionService` 与 `kernel/http` 统一信封/错误码（保留路由 P3 切信封；`/health` 切新形；admin 403 `FORBIDDEN_NOT_GUIDE_ADMIN`）；⑥ **启用旧 annotations 读路径 410（`GET annotations/final/review`，P3 读路径批）**；⑦ 联动 db `grants/app_account_grants.sql` 切换应用账号 `laas_app`（`audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`；`exports` 无 UPDATE 需求已确认） | F4（RID-F4-01～14，UC-10～13，BR-44～60/81～84）；F5（RID-F5-01～12，UC-14/15，BR-61～68）；F3 相关（RID-F3-14/15）；TC-UC12-01～17 全部、TC-UC11-10、TC-UC14-12/13、TC-UC09-01 | 依赖 kernel `PermissionService`、`AuditService`、`SnapshotService`、`IdempotencyStore`、`domain/relation`、`domain/diagram`、`domain/proposition`、`domain/granularity`；依赖 db `export_snapshots/idempotency_records/adjudications/adjudication_items/expert_referrals`、C 类夹具 `database/fixtures/c_tc_uc12_*.sql`、`app_account_grants.sql`；下载权限已裁决（仅账号级导出资格） |
+| P4 教学支持 | ① `server/modules/teaching/`：练习设计/标准答案版本/发布下架归档/临时副本、学生作答（复用共享 domain 规则与 `AnnotationQueryPort` 只读去标识）、机器差异只列不判、教师复评双轨、四维统计、10% 差异度提示、CSV/PDF 导出、针对性练习；② 仅写 `teaching_*` 独立表，加 teacher/student 与 `class_id` 校验；③ 旧 `teaching_practices` 归档 legacy 只读；旧 `GET/POST /teaching/practice` P4 下线（410 或 404） | F6（RID-F6-01～20，UC-16～18，BR-69～80） | 依赖 db-migration P4 `teaching_schema.sql`（`teaching_*` 独立表）；依赖 §2.2(g) 最小集在 P4 细化冻结；依赖 kernel `domain/granularity` 与 `domain/*`；依赖外部班级数据只读（U-R3/范围外）；工期不足时按 RID 优先级裁剪，保 P1–P3 |
+
+### 4.1 测试库与切库时序（已裁决，2026-12-28）
+
+- 目标库 `argument_annotator_v2`；唯一 DDL `database/schema_v2.sql`（默认 27 表；启用 `database/schema_v2_optional_cache.sql` 为 28 表，P4 才用）；种子写入 `schema_v2.sql` 末段（admin `#1` `['admin','creator']` `can_export=0`、指南 `#1` v1.2 PUBLISHED、关系类型 1–5、要素类型 1–12 含 `SM-C`）；旧表仅 `*_legacy`，backend 不读。
+- 测试库统一 **`argument_annotator_v2_test`**（db `TEST_DB_NAME` 默认、qa `TEST_DB_NAME` 默认同名）；库名必须以 `_test` 结尾且不得等于 `argument_annotator`/`argument_annotator_v2`；qa 在 require `server/app.js` 前注入 `process.env.DB_NAME=TEST_DB_NAME` 与 `JWT_SECRET`；backend/qa 不连旧库与非 `_test` 库（除 P1 运行期按裁决仍连旧库 `argument_annotator` 供旧页面只读）。
+- **切库时序**：P1 运行期 app 连旧库 `argument_annotator`（旧页面只读/可运行，旧库不写入/不删表）；`DB_NAME` 切 `argument_annotator_v2` **不得先于 backend P2 模块路由切换与旧 `audit_logs`/deactivate/reset 改造**（db 目标库无旧结构/兼容视图，否则旧路由 500）；建议 P2 入口与 db `checks_p2.sql` 同一里程碑联合验证；P3 联调 db `app_account_grants.sql` + C 类夹具并切应用账号 `laas_app`。
+- `database/fixtures/` 归 db 唯一所有：`00_seed_base.sql`（夹具用户 `#8` creator `can_export=1`、`#11/#12` annotator、`#21/#99` adjudicator，口令明文 `test123456`）、`a.sql`（`tasks #88`、`task_documents #42`、`members`、`annotation_versions #30/#31/#32`、`unique_proposition_sets #3`、`unique_propositions #101..#105`、`relations #301–#303`）、`a_prime.sql`（+ `adjudications #55`、`doc_state='RELATION_ADJUDICATING'`、`documents #2`/`propositions #1002`）、`b.sql`（+ `diagram_layouts(ADJUDICATION_DRAFT,#55)`）、`c_base.sql`（`tasks #87/#89`、`expert_referrals #71–#74`、脏数据组合）；qa 不重复维护夹具数据；backend 自检与 qa HTTP 测试复用上述固定 id 与账号。
 
 ## 5. 交付物与验收标准
 
 ### 5.1 本模块交付物
-- `server/modules/<6 模块>/{api,service,repo,index}.js`（repo 承载本模块 SQL；service 返回 `ServiceResult<T>`；index 暴露表 6-4 端口）。
-- `server/app.js` 新挂载（无 `/api/v1`、无静态 `/exports`、旧路由 410 处理、`/my-tasks` 兼容到新任务列表）。
-- `server/routes/*.js` 薄控制器/410 过渡（只保留旧 auth/users/admin 与过渡只读）。
-- 与 kernel-domain、db-migration 联调所需的最小适配（不做其内部实现）。
-- 每个阶段运行可用测试/自检（无测试框架时给出可复跑的 curl/脚本步骤与结果）。
+- `server/modules/<6 模块>/{api,service,repo,index}.js`（repo 承载本模块 SQL；service 返回 `ServiceResult<T>`；index 暴露表 6-4 端口，跨模块只注入对方 index 端口）。
+- `server/container.js`（唯一装配点：`pool`、`txKernel`、`taskAccessPort`、`permissionService`、`auditService`、`snapshotService`、`requestHash`/`assertIdempotencyKey`/`assertVersion`、`send`/`ServiceResult`/`DomainError`；构造 6 模块 repo→service→port→router；`createApp({pool?, container?})` 接受测试注入）。
+- `server/app.js`（`createApp` 工厂、无 `/api/v1`、无静态 `/exports`（P3 起）、kernel trace/404/500、旧路由 410 批次开关、`/my-tasks` 兼容）、`server/db.js`（1 行默认库名）、`server/.env.example`（示例）。
+- `server/routes/*.js` 薄控制器/410 过渡/旧 `audit_logs` 与 deactivate 改造（只保留旧 auth/users/admin 与过渡只读；`GET /labels`、`GET /tasks/:id/labels` 只读保留）。
+- 与 kernel-domain、db-migration 联调所需的最小适配（不做其内部实现）；`node --test`/可复跑 curl/脚本自检结果随阶段交付。
 
 ### 5.2 可验证端点与 TC
-- 工作台/草稿/提交/修订/图示/专家：`GET …/relation-adjudication/workspace`（只读不改状态，已裁定 200 `editable=false`）、`PUT …/draft`（首存 `baseVersion:0` 建 DRAFT version=1 并触发 E11；草稿不写幂等表）、`POST …/submit`（`Idempotency-Key` 必填；无草稿 409 `CONFLICT_DRAFT_NOT_FOUND`；成功返回 `RelationAdjudicationResultVO`）、`POST …/proposition-revisions`（仅 `RELATION_ADJUDICATING`，`baseVersion` + `baseRevisionNo`，`changeReason` ≥10 字）、`PUT …/diagram`、`POST …/expert-referrals`。
-- 命题裁定：`GET …/proposition-adjudication/workspace`、`PUT …/draft`、`POST …/submit`、`POST …/reopen-personal-finalization`；标注：`GET/PUT …/proposition-versions/current`、`POST …/finalize`、`GET/PUT …/relation-versions/current`、`POST …/relation-versions/submit`。
+- 任务/文书/成员：`GET /tasks`、`GET /tasks/my`（`/my-tasks` 别名）、`GET /tasks/:taskId`、`GET /tasks/:taskId/documents/:documentId`、`POST /tasks`、`PUT /tasks/:taskId`、`POST /tasks/:taskId/submit`、`POST /tasks/:taskId/terminate`、`POST /tasks/:taskId/reset`、`PUT /tasks/:taskId/documents/:documentId/members`、`GET /tasks/:taskId/labels`。
+- 指南/文档：`GET /guides`、`GET /guides/:versionId`、`POST /guides`、`POST /guides/:versionId/publish`、`PATCH /guides/:versionId/element-types/:typeId`、`POST /guides/:versionId/disable`、`GET /labels`（只读保留）；`POST /documents/parse`、`POST /documents`、`GET /documents`、`GET /documents/:documentId`、`PUT /tasks/:taskId/documents/:documentId/reason`、`POST /documents/extract-reason`。
+- 标注：`GET/PUT …/proposition-versions/current`、`POST …/proposition-versions/finalize`、`GET/PUT …/relation-versions/current`、`POST …/relation-versions/submit`、`PUT …/annotation-diagram`、`GET …/review`。
+- 工作台/草稿/提交/修订/图示/专家：`GET …/relation-adjudication/workspace`（只读不改状态，已裁定 200 `editable=false`）、`PUT …/draft`（首存 `baseVersion:0` 建 DRAFT version=1 并触发 E11；草稿不写幂等表）、`POST …/submit`（`Idempotency-Key` 必填；无草稿 409 `CONFLICT_DRAFT_NOT_FOUND`；成功返回 `RelationAdjudicationResultVO`）、`POST …/proposition-revisions`（仅 `RELATION_ADJUDICATING`，`baseVersion` + `baseRevisionNo`，`changeReason` ≥10 字）、`PUT …/relation-adjudication/diagram`、`POST …/expert-referrals`；命题裁定：`GET …/proposition-adjudication/workspace`、`PUT …/draft`、`POST …/submit`、`POST …/reopen-personal-finalization`。
 - 导出/查阅：`POST /tasks/:taskId/exports`、`GET /tasks/:taskId/exports`、`GET /exports/:exportId/download`、`GET /tasks/:taskId/documents/:documentId/result`。
-- 指南：`POST /guides`、`POST /guides/:versionId/publish`、`PATCH /guides/:versionId/element-types/:typeId`、`POST /guides/:versionId/disable`、`GET /labels` 只读过渡。
-- TC 验收基线（设计表 7-1）：P2 先过 TC-UC11-10、TC-UC12-01/07a/07b/08/14a/14b/15；P3 全量 TC-UC12-01～17、TC-UC14-12/13；F3 的 TC-UC09-01；F6 的 UC-16～18 验收标准（用例文档，TC 编号待确认）。
-- 行为验收：`audit_logs` 按 §3.4 语义落 `eventType/result`；失败请求整体回滚且不写幂等记录；同 key 重放 200 `replayed:true` 且不新增业务行；同 key 异 hash 409；`grep "UPDATE tasks\|UPDATE task_documents"` 仅命中 task 模块 WorkflowPort 实现；api 文件 0 条 SQL；旧接口返回 410（旧裁定接口 `data.replacementEndpoints` 正确）。
+- TC 验收基线（设计表 7-1）：P2 先过 TC-UC11-10、TC-UC12-01/07a/07b/08/14a/14b/15；P3 全量 TC-UC12-01～17（含 TC-16：`HTTP 422` + `code:422` + `bizCode='VALIDATION_ACTION_NOT_ALLOWED'` + `issues[0].itemKey`；TC-11/17 按 `ValidationIssue` 基字段）、TC-UC14-12/13；F3 的 TC-UC09-01；F6 的 UC-16～18 验收标准（用例文档，TC 编号待确认）。
+- 行为验收：`audit_logs` 按 §3.4/§3.6 落 `eventType/action/result`（`event_type` 显式提供，无默认）；失败请求整体回滚且不写幂等记录；同 key 重放 200 `replayed:true` 且不新增业务行；同 key 异 hash 409；`grep "UPDATE tasks\|UPDATE task_documents"` 仅命中 task 模块 WorkflowPort 实现；api 文件 0 条 SQL；旧接口按 §2.3 分批返回 410（旧裁定接口 `data.replacementEndpoints` 10 条正确；410 不写业务审计）；新端点 404 复用 `NOT_FOUND_TASK`、写接口目标缺失 422 `VALIDATION_TARGET_UNKNOWN`；`GET /auth/me.canExport` 与 `assertCanExport` 一致；`POST /tasks/:taskId/reset` 仅删 `task_document_members`/`task_documents` 配置行；`POST /users/me/deactivate` 仅置 `status=0`；`server/app.js` require 不 listen；`/health` P1–P2 `{code:0,message:'ok',data:{ts}}` HTTP 200、P3 `{code:0,bizCode:'OK',message:'ok',data:{ts},traceId}`；保留路由 P3 前旧信封、P3 统一切新信封。
 
-### 5.3 依赖 db-migration 的具体接口
-- 28 张表 DDL 与列名（以设计附录 B 为唯一真源，重点：`documents`、`tasks`、`task_documents`、`task_document_members`、`guideline_versions`、`guideline_element_types`、`guideline_relation_types`、`annotation_versions`、`propositions`、`unique_proposition_sets`、`unique_propositions`、`proposition_mappings`、`unique_proposition_revisions`、`relations`、`relation_endpoints`、`unique_relation_sets`、`unique_relations`、`unique_relation_endpoints`、`diagram_layouts`、`adjudications`、`adjudication_items`、`expert_referrals`、`exports`、`export_snapshots`、`idempotency_records`、`audit_logs`、`users.can_export`）。
-- v1.2 指南种子（`guideline_versions` + element/relation types，IS/Non `annotation_enabled=0`）；旧表迁移/对账与 legacy 归档策略（`labels_legacy`、`relations_legacy`、`adjudications.legacy_decisions_json`、`teaching_practices` legacy）。
-- 生成列/唯一索引/复合外键兜底：`formed_flag`、`adjudicator_slot`、`relations.active_dedup_key`、`unique_relation_endpoints` 复合外键、`adjudications UNIQUE(task_document_id, stage, round_no)`、`export_snapshots UNIQUE(unique_relation_set_id)`、`idempotency_records UNIQUE(scope, scope_key, idem_key)`。
-- P1 是否保留旧表/只读兼容路径（供旧 GET 路由过渡）— 需要 db-migration 给出明确答复。
+### 5.3 依赖 db-migration 的具体接口（DB-Q1～DB-Q5 已确认）
+- 唯一表结构来源 `database/schema_v2.sql`（附录 B 全量 DDL，默认 **27 表**；追加 `database/schema_v2_optional_cache.sql` 为 28 表，P4 启用）；backend 不在 `server/` 内建表/改表/加列；不依赖旧 `database/schema.sql`/`reset.sql`/`_ddl_check.sql`，不读 `*_legacy` 表。表/列/约束/枚举以 `schema_v2.sql` 为唯一真源。
+- 重点表/列：`documents`、`tasks`、`task_documents`、`task_document_members`、`guideline_versions`、`guideline_element_types`（`SM-C`）、`guideline_relation_types`、`annotation_versions`、`propositions`、`unique_proposition_sets`、`unique_propositions`、`proposition_mappings`、`unique_proposition_revisions`、`relations`、`relation_endpoints`、`unique_relation_sets`、`unique_relations`、`unique_relation_endpoints`、`diagram_layouts`、`adjudications`、`adjudication_items`、`expert_referrals`、`exports`、`export_snapshots`、`idempotency_records`、`audit_logs`（13 业务列，无旧 `user_id/payload`；`event_type` 无默认、无 `UNKNOWN/OTHER`；无外键）、`users.can_export`（`TINYINT(1) NOT NULL DEFAULT 0`）。
+- 种子（`schema_v2.sql` 末段，唯一一份）：admin `#1`（`['admin','creator']`、`can_export=0`、明文 `123456`）、`guideline_versions #1` v1.2 PUBLISHED、关系类型 `1=S,2=A,3=J,4=M,5=I`、要素类型 `1=GF,2=GM,3=SM,4=GM-M,5=IS,6=Non,7=SF,8=GM-L,9=GM-I,10=GM-U,11=GM-O,12=SM-C`（`annotation_enabled=1` 除 5/6；IS/Non `level='non_proposition'`）。
+- 生成列/唯一索引/复合外键兜底：`formed_flag`、`adjudicator_slot`、`relations.active_dedup_key`、`unique_relation_endpoints` 复合外键、`adjudications UNIQUE(task_document_id, stage, round_no)`、`export_snapshots UNIQUE(unique_relation_set_id)`、`idempotency_records UNIQUE(scope, scope_key, idem_key)`；`export_snapshots` 无 `diagram_hash` 列（`diagramHash` 进 `snapshot_json` 并作 `content_hash` 输入）。
+- 夹具/授权/迁移：`database/fixtures/`（db 唯一所有，§4.1）；`database/grants/app_account_grants.sql`（P3，账号 `laas_app` 同时建 `'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'`，口令 `__APP_DB_PASSWORD__` 占位不入仓）；`database/migrations/`（仅迁移/对账参考，backend 不执行）；`database/README.md`（命令/固定 id/测试口令）。
+- 应用账号权限（P3）：`laas_app` 对 `argument_annotator_v2.*` `SELECT,INSERT,UPDATE,DELETE`，收回 `audit_logs`/`export_snapshots`/`exports` 的 `UPDATE,DELETE`（仅 `SELECT,INSERT`；`exports` 按 BR-64 只增不改不删，backend 已确认无 UPDATE 需求，故 `exports` 收回 UPDATE/DELETE 不会触发 1142；`idempotency_records` kernel 侧只 INSERT/SELECT，不要求额外收回）；不授 DDL/GRANT/FILE/SUPER、不授旧库权限；测试库 `argument_annotator_v2_test` 不使用 `laas_app`。
+- `server/db.js` 改动仅 1 行：`database: process.env.DB_NAME || 'argument_annotator_v2'`；`DB_HOST/DB_PORT/DB_USER/DB_PASSWORD`、`charset:'utf8mb4'`、`timezone:'Z'`、连接池参数不动；`server/.env.example` 示例改 `DB_NAME=argument_annotator_v2`、`DB_USER=laas_app`。
+- 旧 `audit_logs` 路由改造与 db 切表同批（§3.5）；db 交付 `migrations/checks_p2.sql`（P2）、`app_account_grants.sql` + C 类夹具（P3）与 backend 同里程碑合入；backend 不改 `database/`。
 
-### 5.4 依赖 kernel-domain 的具体接口
-- `kernel/tx`：`withTransaction(fn)`、`IdempotencyStore.find(tx, {scope, scopeKey, idemKey})` / `save(tx, {scope, scopeKey, idemKey, requestHash, resultJson})`。
-- `kernel/identity`：`PermissionService.assertCanAdjudicate(input)`、`assertCanAnnotate`、`assertCanManageTask`、`assertCanExport`、`assertGuideAdmin`、`assertTaskMember`；`TaskAccessPort.check(userId, taskDocumentId, action) → AccessDecision`（由本模块 task 实现并注入）；`ServiceResult<T>` 与 `DomainError(status, bizCode, data?)` 类型约定。
-- `kernel/audit`：`AuditService.record(tx, event)`、`recordDeniedOutsideTx(pool, event)`、`recordOutsideTx(pool, event)`，`AuditEvent` 字段按 I-10。
-- `kernel/snapshot`：`SnapshotService.freeze(tx, source)`、`loadByUniqueRelationSet(conn, id)`、`findActiveByDocument(conn, taskDocumentId)`。
-- `kernel/http`：`send(res, ServiceResult, traceId)`、`errors.js` bizCode → HTTP/`code` 唯一映射、`traceId` 生成。
-- `kernel/files`：PDF/Word/纯文本解析、安全文件名与受控下载（`/documents/parse`、导出文件写出与 `download` 读取）。
-- `server/domain`：`OverlapPolicy`、`PropositionMappingPolicy.mapBySpan/recheckAfterRevision`、`CharRange`、`RelationValidator.validate(input{relations, propositions, guideline, stage, mode, options?})` 及 `computeKey/detectDuplicates/detectJmConflicts/validateNestingAndLogic/validateType`、`RelationKeyPolicy`、`DiagramConsistencyChecker.check/deriveRoles`、`computePropositionGranularity`/`computeRelationStructureGranularity`。
-- 模块格式约定（现状 CJS + JS；设计示例含 `.ts`）需与 kernel-domain 统一后再落代码。
+### 5.4 依赖 kernel-domain 的具体接口（KD-Q1/KD-Q2 已冻结）
+- `kernel/http`：`send(res, resultOrError, traceId)`、`ServiceResult.ok/fail`、`DomainError(status, bizCode, data?)`、`newTraceId()`、`BIZ_CODE_HTTP`/`httpStatusOf`（59 码 + 待补 `GONE_USE_VERSIONED_ANNOTATION_API` 第 60 码）、`traceMiddleware`/`notFoundHandler`/`errorHandler`（§2.6）。
+- `kernel/tx`：`createTxKernel(pool)`、`withTransaction(fn)`、`idempotencyStore.find/save`、`assertIdempotencyKey`、`requestHash`（`cmd` 整体含 `idempotencyKey`）、`assertVersion`（§2.6）。
+- `kernel/identity`：`createPermissionService({pool, taskAccessPort})`、7 方法签名与抛错策略、`ACCESS_ACTIONS`/`ACCESS_REASONS`；`TaskAccessPort` 两方法由本模块 task 实现并注入（§2.6）。
+- `kernel/audit`：`createAuditService({pool})` 的 `record`/`recordDeniedOutsideTx`/`recordOutsideTx`、`AuditEvent` 13 字段、`AUDIT_EVENT_TYPES`/`AUDIT_RESULTS`（§2.6）。
+- `kernel/snapshot`：`SnapshotService.freeze/loadByUniqueRelationSet/findActiveByDocument`、`SnapshotSource` 9 字段含 `frozenBy`、`SnapshotVO` 10 字段（§2.6）。
+- `server/domain`：`OverlapPolicy`、`PropositionMappingPolicy.mapBySpan/recheckAfterRevision`、`CharRange`、`RelationValidator.validate(input{relations, propositions, guideline, stage, mode, options?})` 及 `computeKey/detectDuplicates/detectJmConflicts/validateNestingAndLogic/validateType`、`RelationKeyPolicy`、`DiagramConsistencyChecker.check/deriveRoles`、`computePropositionGranularity`/`computeRelationStructureGranularity`；CommonJS JS + JSDoc（不建 `.ts`）。
+- `kernel/files`、`kernel/notify` 本期不实现；文档解析沿用现有 `unpdf/mammoth/multer`。
 
 ## 6. 契约缺口 / 不一致项与风险
 
-### 6.1 待裁决/待确认（单列，不自行发明）
-1. **G-01 未注册的 HTTP 契约**：任务容器 CRUD/提交（E01）/终止（E14）与 `…/members` 的请求/响应 DTO、bizCode；旧 `GET /tasks/:id/labels` 去留；guide 只读查询 `GET`（UC-02 查阅类型定义）路径与 DTO；并排评审数据 `…/review` 的新路径、方法与 DTO；`DocumentService.importDocument/correctReason` 的 HTTP 路径（是否沿用 `/documents/*`）；P4 教学全部端点与 DTO。设计第 6 章只注册了表 6-1 核心流程路由。→ 需主 Agent/设计负责人裁决，或明确"沿用旧路径 + 新契约按设计 §6.3 方法名映射"。
-2. **G-02 旧 annotations 410 的 bizCode**：§6.9 仅写"旧路径 P2 起 410"，未命名 `GONE_*`；`GONE_*` 总表只有 4 个。建议新增登记（如 `GONE_USE_VERSIONED_ANNOTATION_API`）或复用现有码，待确认。
-3. **G-03 指南版本号冲突（Q-01）**：用例默认"以内页 v1.1 为准"，设计冻结默认 `v1.2`（设计首页已确认决策/§3.2/附录 A/附录 C-04）。影响 `guideline_versions.version_no` 种子、任务绑定与导出记录 `guideline_version` 文本快照；本模块按设计 v1.2 实现，需确认。
-4. **G-04 U-R3-01/02/03 默认冻结口径**：每文书恰 1 名裁定人；待重映射不阻断/允许裁定中修订命题集/空关系显式豁免/`REJECTED`；10% 差异度默认参数（0.4/0.3/0.3，阈值 10，θ=0.5）。实现按默认值，若另定需改 `adjudicator_slot` 相关与 granularityHint。
-5. **G-05 下载/成员权限口径**：设计 §6.2 下载"允许 canExport 或任务成员只读并写审计"，且表 6-3 已定"下载写 RESULT_VIEW"；但设计 §6.3 `ExportService.download` 与 §6.2 权限列只列 `assertCanExport`（`can_export=1` 或任务创建者）与失败码 `FORBIDDEN_CANNOT_EXPORT`，任务成员只读下载是否开放及其失败码待确认。
-6. **G-06 旧接口错误信封切换时点**：保留的 auth/users/admin 等是否在 P3 统一切 `{code,bizCode,message,data,traceId}`（旧 `utils/response.js` `fail()` 默认 HTTP 200 + `code:1`），前端 `code===0` 兼容期如何过渡，待与 frontend-dev/kernel-domain 确认。
-7. **G-07 用户注销/任务 reset 的删除语义**：`users.js` `POST /users/me/deactivate` 直接删任务/版本/裁定/导出数据（users.js:139-205），`tasks.js` `POST /tasks/:id/reset` 删 `exports/adjudications/annotation_versions`（tasks.js:423-430）；与"不物理删结果表、流程不可逆、改派保护"冲突。归属（users 在 kernel+admin，reset 在 task）与替代语义（仅 E14 终止，保留草稿？）需确认。
-8. **G-08 成员改派后草稿归属**：硬删除无 FROZEN/SUBMITTED 数据成员时，其个人 `annotation_versions` 草稿是清理还是保留（现 tasks.js:522/607 删除）；设计只规定有定版/提交数据成员 409 `CONFLICT_OWNER_LOCKED`。
-9. **G-09 任务创建 DRAFT 初始态写入**：`tasks.status=DRAFT` 无对应文书态与 DocEvent，创建任务行由 task repo 直接插入是否视为 WorkflowPort 唯一写入口的例外，待设计确认。
-10. **G-10 P4 教学表结构与 BC 边界**：`teaching_*` DDL 不在主文/附录 B 主干（P4 DDL 待 db-migration 输出）；教学端仅依赖 `guide/annotation` 只读端口与 domain，需接口签名（设计仅写"见 SRS F6"）。
-11. **G-11 `taskId+documentId → taskDocumentId` 解析责任**：`TaskAccessPort.check(userId, taskDocumentId, action)` 以 `taskDocumentId` 为键，而 `PermissionService.assertCanAdjudicate` 与路由入口以 `(taskId, documentId)` 为参（设计表 6-2 I-1、表 6-4）；解析由 task 模块新增方法提供还是由 kernel 注入 `TaskDocumentQueryPort` 尚未冻结（kernel spec §6.2②），T6 落地前需与 kernel-domain 确认。
+### 6.1 已裁决/已确认（2026-12-28，不再待确认）
+
+| 编号 | 议题 | 裁决（2026-12-28）与落点 |
+| --- | --- | --- |
+| G-01 | 未注册的 HTTP 契约（任务 CRUD/E01/E14、`…/members`、`…/review`、guide 只读 GET、`importDocument`/`correctReason` 路径、P4 教学端点与 DTO） | **已裁决（B1，按 backend 默认清单冻结）**：全部端点/路径/DTO/错误码见 §2.2（BE-Q1）；教学 P4 按 RID 最小集细化（§2.2(g)）；旧 `GET /tasks/:id/labels` 保留只读不 410 |
+| G-02 | 旧 annotations 410 的 bizCode 未命名 | **已裁决（B2）**：新增 `GONE_USE_VERSIONED_ANNOTATION_API`（HTTP 410，第 60 码，待 kernel 补登记 `BIZ_CODE_HTTP` 与 `http.test.js`）；旧 annotations **写路径 P2 批、读路径 P3 批**；`POST /exports` 归 P3 与 T11 新导出同批；完整清单见 §2.3 |
+| G-03 | 指南版本号 v1.1 vs v1.2 | **已裁决（B3）**：统一 v1.2（`guideline_versions #1` PUBLISHED；TBD-01 关闭）；导出 `guideline_version` 文本快照取实际版本号 |
+| G-04 | U-R3-01/02/03 默认口径与 10% 差异度参数 | **已裁决（冻结默认）**：每文书恰 1 名裁定人；`PENDING_REMAP` 不阻断（warnings）、`PENDING_RELABEL`/`PENDING_TIE` 阻断 409；裁定中可修订唯一命题集（`changeReason≥10`、`RESOLVE_RELABEL` 清零）；空关系显式声明 + 理由 ≥10 字；关系状态含 `REJECTED`；差异度默认权重 `0.4/0.3/0.3`、阈值 `10`、θ=`0.5`、`g1`、`blocking:false`，只提示不阻断/不预选 |
+| G-05 | 下载/成员权限口径（`can_export=1` 或任务创建者；成员只读下载是否开放） | **已裁决（B4 + kernel KD-Q1）**：下载与导出仅账号级导出资格（`users.can_export=1` 或 `users.roles` 含 `creator`；"任务创建者"按角色 `creator` 解释；admin 不额外豁免，admin 无 `creator` 且 `can_export=0` 时导出/下载被拒）；403 `FORBIDDEN_CANNOT_EXPORT`；任务成员只读下载不开放；成功下载审计 `RESULT_VIEW`；`/auth/me.canExport` 同口径（§2.1、§2.2(h)） |
+| G-06 | 保留接口错误信封切换时点 | **已裁决（B2）**：保留路由（`auth/users/admin`、`GET /labels`、`GET /tasks/:id/labels`、`/health`）**P3** 切统一信封；P1–P2 旧 `{code,message,data}`（失败 `fail()` 默认 HTTP 200 + `code:1`），`canExport` 可先追加；未知路由 404/500 自 P2 走 kernel/http；前端以 `code===0` 判成功；admin/指南写 P3 统一 403 `FORBIDDEN_NOT_GUIDE_ADMIN` |
+| G-07 | 用户注销/任务 reset 的删除语义 | **已裁决（B5）**：deactivate 仅 `users.status=0`（不物理删任何数据、不改 username；管理员不可注销 422 `VALIDATION_ACTION_NOT_ALLOWED`；审计 `MEMBER_PERMISSION`）；reset 仅 `DRAFT`/`PENDING_ANNOTATION` 且无 FROZEN/SUBMITTED/裁定/导出快照数据，否则 409，只删 `task_document_members`/`task_documents` 配置行、状态回 DRAFT 经 `WorkflowPort.resetToDraft`（不新增 DocEvent）、审计 `MEMBER_PERMISSION/task.reset`；不可逆终止用 `terminate`（E14） |
+| G-08 | 成员改派后草稿归属 | **已裁决（B5）**：硬删除成员行 + 级联删除其本文书 DRAFT 个人版本（含 propositions/relations/relation_endpoints/对应 diagram_layouts）；拥有 FROZEN/SUBMITTED 数据成员不可移除/改派（409 `CONFLICT_OWNER_LOCKED`）；审计 `member.update` |
+| G-09 | 任务创建 DRAFT 初始态写入 | **已裁决（B5）**：`INSERT tasks(status='DRAFT')` 是 WorkflowPort 唯一状态写入口的显式例外（仅 INSERT）；其余状态写入只经 `WorkflowPort.apply`/`resetToDraft` |
+| G-10 | P4 教学表结构与 BC 边界 | **已裁决（默认，P4 细化）**：`teaching_*` 独立表（db P4 `teaching_schema.sql`），旧 `teaching_practices` 归档 legacy；仅依赖 `guide/annotation` 只读端口与 `domain/*`；端点最小集见 §2.2(g)，字段/bizCode P4 冻结 |
+| G-11 | `taskId+documentId → taskDocumentId` 解析责任 | **已裁决（kernel KD-Q1 §1.3）**：`TaskAccessPort.resolveTaskDocumentId(taskId, documentId) → number\|null`（null → 404 `NOT_FOUND_TASK_DOCUMENT`）与 `check(userId, taskDocumentId, action) → AccessDecision`（含 `taskStatus`）；无 `isTaskCreator`；由 task 模块实现并经 `server/container.js` 注入 |
+
+补充已裁决口径（同批）：账号级 `assertCanManageTask/assertCanCreateTask` 允许 `roles` 含 `creator`/`admin`（不按 `tasks.created_by` 逐任务归属）；`assertCanExport` 按 `can_export=1` 或 `roles` 含 `creator`；新端点 404 复用 `NOT_FOUND_TASK`、写接口目标缺失 422 `VALIDATION_TARGET_UNKNOWN`（不新增 404 码）；`requestHash` 按伪代码 6-1（`cmd` 含 `idempotencyKey`）；`/health` P3 切新形。
 
 ### 6.2 风险
-- **R-01 前端并行联调**：P2 起旧 annotations/adjudicate 路径 410（旧 `POST /exports` 随 P3 新导出端点同批 410），若 frontend-dev 未同步切新接口，页面直接不可用（§8.2 已登记）；需按页面分批切换并保可回退分支。
-- **R-02 依赖未就绪**：本模块 P2/P3 强依赖 db-migration 的 28 表与 kernel-domain 的 tx/identity/audit/snapshot/http/domain；任一签名漂移会导致大面积返工。以表 6-4 端口签名与表 6-2～6-4b DTO 为冻结契约，先做接口桩/内存 fake 测试。
+- **R-01 前端并行联调与 410 批次**：旧写接口 P2 批（T8/T10、T9/T14、T13、T8 优先/T19）、读路径与 `POST /exports` P3 批；handler 先就绪但不提前启用，按前端清零确认逐批切换（§2.3）；若 frontend-dev 未同步切新接口，页面会报 410/不可用；每批切换前跑旧路径回归并支持开关回退。
+- **R-01a `GONE_USE_VERSIONED_ANNOTATION_API` 第 60 码未入 kernel 59 码表**：旧 annotations 410 批在 kernel 补登记 `errors.js`（与 `http.test.js`）前不可启用（handler 无法构造合法 `ServiceResult`/`DomainError`）；已列为本轮唯一 kernel 补口（§2.6），需 lead/kernel 优先补齐。
+- **R-02 依赖未就绪/漂移**：本模块 P2/P3 强依赖 db `schema_v2.sql` 与 kernel tx/identity/audit/snapshot/http/domain；任一签名漂移会导致大面积返工。以 §2.6/§5.3/§5.4 与 kernel KD-Q1/KD-Q2 冻结契约为准，先做接口桩/内存 fake 测试；发现变更当日回报。
 - **R-03 规则分叉**：F3 与 F4、教学必须共用 domain 纯函数（BR-23/39/56/82/87）；若在 service 内复制校验，会出现"同非法关系 F3 warning / F4 422"不一致（TC-UC12-13、TC-UC09-01 暴露）。
-- **R-04 状态绕过**：历史路由直接 `UPDATE tasks` 的残留（tasks.js/annotations.js/adjudications.js/documents.js/users.js）必须在 P2/P3 清除，并用 grep/lint 守卫，否则任务投影与文书态不一致。
-- **R-05 迁移旧数据只读**：旧 `final` 任务不可续裁/重开（Q-04/BR-68），旧裁定 `decisions_json` 无理由条目不能伪造进 `adjudication_items`；本模块不得为旧数据提供写入口。
-- **R-06 设计稿小口径残余**：`buildFinalSnapshotSource(tx, ctx)` 的 `ctx` 字段仅见伪代码对象字面量（`taskId, taskDocumentId, uniqueRelationSetId, guidelineVersionId`，设计伪代码 6-1），表 6-4 未单列字段表；实现按表 6-8 与伪代码 6-1 为准并回报。
+- **R-04 状态绕过与旧 SQL 残留**：历史路由直接 `UPDATE tasks` 的残留（`tasks.js:546/633/743/836`、`annotations.js:250`、`adjudications.js:125`、`documents.js:64`、`users.js:139-205`）必须在 P2 清除（`routes/tasks.js:446` reset 旧实现随 T6 删除），并用 grep/lint 守卫；否则任务投影与文书态不一致。
+- **R-05 迁移旧数据只读**：旧 `final` 任务不可续裁/重开（Q-04/BR-68），旧裁定 `decisions_json` 无理由条目不能伪造进 `adjudication_items`；本模块不得为旧数据提供写入口；legacy 识别用 `export_snapshots.snapshot_json->>'$.legacy'=true` 或 `adjudications.legacy_decisions_json IS NOT NULL`。
+- **R-06 设计稿小口径残余**：`buildFinalSnapshotSource(tx, ctx)` 的 `ctx` 字段仅见伪代码对象字面量（设计伪代码 6-1），表 6-4 未单列字段表；实现按表 6-8、伪代码 6-1、KD-Q1 §1.5（`SnapshotSource` 9 字段含 `frozenBy`）为准并回报；`diagramHash` 进 `snapshot_json` 并作 `content_hash` 输入。
 - **R-07 性能与锁**：工作台/提交均在事务内 `SELECT … FOR UPDATE task_documents`，多文书并发导出/裁定可能串行化；按设计仅锁单文书行，避免跨文书长事务。
+- **R-08 `DB_NAME` 切库时序**：db 目标库无旧 `tasks/labels/task_assignees/audit_logs` 旧列等结构；旧路由在 v2 上会 500（`admin.js` 审计写/查、`users.js` deactivate、`tasks.js` reset 等）。`DB_NAME` 切 `argument_annotator_v2` 必须与 backend P2 模块路由切换、§3.5 改造同批，且不早于 P2；P1 运行期仍连旧库 `argument_annotator`（只读）。建议 lead 在 P2 入口组织"db `schema_v2.sql` + backend 路由/审计改造"联合验证，qa 在 `argument_annotator_v2_test` 复核列与只增约束。
+- **R-09 测试库/凭据**：qa 在 require `server/app.js` 前注入 `DB_NAME=TEST_DB_NAME`（=`argument_annotator_v2_test`）与 `JWT_SECRET`；后端/qa 不连旧库 `argument_annotator`（P1 运行期除外）与非 `_test` 库；测试库凭据缺失时按 qa QA-Q3⑥ 暂停并记 GAPS，不用 skip 充通过。
 
 ## 7. 明确不做的事
-- 不改 `database/`、`frontend/`、`server/domain/`、`server/kernel/`、`docs/`（本 spec 除外）；不执行任何 git 命令。
-- 不实现公共内核（权限、审计、快照、幂等、事务、HTTP 信封/错误码映射、文件解析）与共享领域规则本体；只调用。
-- 不做旧接口兼容适配器/双写（ADR-08 选 C：直接 410 + 列替代端点）；不保留 `/api/v1`；不迁 Spring Boot；不拆微服务。
+- 不改 `database/`、`frontend/`、`server/domain/`、`server/kernel/`、`docs/`（本 spec 与本角色 plan 除外）；不执行任何 git 命令；不写入/删表旧库 `argument_annotator`。
+- 不实现公共内核（权限、审计、快照、幂等、事务、HTTP 信封/错误码映射）与共享领域规则本体；只调用；`kernel/files`、`kernel/notify` 本期不实现。
+- 不做旧接口兼容适配器/双写（ADR-08 选 C：直接 410 + 列替代端点；仅保留 `GET /labels`、`GET /tasks/:id/labels` 只读、`POST /documents/parse`/`extract-reason` 改造保留、旧页读路径至 P3 清零）；不保留 `/api/v1`；不迁 Spring Boot；不拆微服务。
 - 不做自动差异判定/自动选优/评分（BR-44 人工比对，系统只并排展示）；不建专家账号（专家线下，无角色/账号）；不做班级管理/统一身份认证/短信邮件通知（范围外）；不做生产数据与教学数据回流。
-- 不物理删除结果集/历史数据（`unique_*` 旧集仅 SUPERSEDED 保留；旧 `final` 任务只读）；不伪造迁移期旧裁定条目与理由。
+- 不物理删除结果集/历史数据（`unique_*` 旧集仅 SUPERSEDED 保留；旧 `final` 任务只读）；不伪造迁移期旧裁定条目与理由；不新增 `DELETE /tasks/:taskId`；不新增 `DELETE /exports`（BR-64 只增不改不删）。
 - 不做 P4 之外的前端重构、部署脚本与迁移脚本编写（分别归 frontend-dev、主 Agent/db-migration）。
