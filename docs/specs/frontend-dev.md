@@ -3,6 +3,7 @@
 > 角色：项目级智能体 `frontend-dev`（见 `.codebuddy/agents/frontend-dev.md`）。只改 `frontend/`。
 > 基线：设计文档 `docs/requirements/requirements-from-past-group-homework-and-class-sumarries/设计文档/_debate/final_doc_text.txt`（v1.0）、SRS 决策记录、用例 01–03 与口径 05、现有 `frontend/index.html`（7405 行）。
 > 本文引用格式：`index.html:N` 指 `frontend/index.html` 行号；`设计 §x` 指上述 `final_doc_text.txt` 章节。
+> 修订记录（2026-12-28）：按设计 §8.1 将关系裁定视图/`relation-adjudication/*` 收口到 P3（P2 止于关系提交→待关系裁定），统一 PLAN 阶段与文件命名口径；修正 `normalizeDiffText`、结果页本地布局行号与原型路径；补充旧接口 410 分批启用的前置条件。
 
 ## 1. 角色与职责边界
 
@@ -37,7 +38,7 @@
 - API 封装：`API_BASE` 4257、`http` axios 实例 4283-4316（`auth_token` 注入、`code===0` 解包、401 派发 `auth:unauthorized`）、`api` 对象 4321-4379（auth/users/admin/labels/tasks/annotations/裁定/标签快照/documents/exports/teaching 共约 35 个方法）；`resolveDownloadUrl` 4263。
 - 标注工作台：三栏可拖宽（`startResize` 约 6970）；`stageSteps` 5688（颗粒度对齐/要素标注/关系标注/图示生成）、`annotationStage` 6296；命题框选 `getSelectionRange` 6423-6443、`addProposition` 6445-6461、合并 6495、删除 6485、关系 `connectNodes` 6560、嵌套端点 6512-6544；原文检索 `doSourceSearch` 6400；`showExtraction` 5397-5409 用 `text.slice(start,end)` 与 textarea `selectionStart/End`（5433）。
 - 论证图示：`renderGraph` 6619-6941 手写 DOM+SVG 渲染（I 组合并 6644-6674、J 组合 6685、嵌套端点几何 6691-6708、节点拖拽 6866-6936、滚轮缩放 6943、平移 6955）；缩放范围 0.5–2.5（6949、6967，即 50%–250%）；布局为 `p.x/p.y` 百分比。
-- 提交/保存：标注 `submitAnnotation` 7003-7053（`PUT /tasks/:id/annotations` + `POST …/submit`，payload 含 start/end/x/y）；裁定 `finishReview` 7056-7099（`POST /tasks/:id/adjudicate`）；导出 `doExport` 7121-7154（`POST /exports`，含 `positions`）；结果页本地布局 5629-5698；草稿/UI 状态存 localStorage（5533、5562、7186-7245）。
+- 提交/保存：标注 `submitAnnotation` 7003-7053（`PUT /tasks/:id/annotations` + `POST …/submit`，payload 含 start/end/x/y）；裁定 `finishReview` 7056-7099（`POST /tasks/:id/adjudicate`）；导出 `doExport` 7121-7154（`POST /exports`，含 `positions`）；结果页本地布局 5629-5678；草稿/UI 状态存 localStorage（5533、5562、7186-7245）。
 - 教学：仅 `isTeacher` 4406 与 `api.listPractice/publishPractice` 声明（4377-4378），页面未调用；“发布练习”按钮仅 `notify`（4062）。
 
 ### 2.2 技术债
@@ -63,13 +64,13 @@
 | `frontend/api/mock/*.js` | 契约同形的 mock 适配器（返回统一信封 + 表 6-4b DTO）；默认关闭，仅在后端未就绪时显式开启 | 角色职责 2；§6.1 :401 | P1–P4 |
 | `frontend/domain/charIndex.js` | UTF-16 码元 `[start,end)`：`utf16Length`、`sliceByRange`、`clampRange`、`isValidRange`、`rangesOverlap`（端点相接不算重叠）、`selectionToOffset`、`offsetToRange` | 表 3-4；SRS D10；BR-23；§6.8.4 | P1 |
 | `frontend/domain/diagramLayout.js`（建议新增） | `layoutJson` ↔ 画布坐标换算、默认布局、图元计数与一致性提示（仅提示，不替代服务端校验） | 表 3-4；BR-40/41/56；§6.6 表 6-8 | P2 |
-| `frontend/views/*.js` | 登录/系统选择、指南管理、创建任务、我的任务、命题标注、关系标注、命题裁定、关系裁定、结果查阅、导出、教学（教师/学生）、用户管理、审计日志 | 表 3-4 | P2 标注/裁定；P4 其余与教学 |
+| `frontend/views/*.js` | 登录/系统选择、指南管理、创建任务、我的任务、命题标注、关系标注、命题裁定、关系裁定、结果查阅、导出、教学（教师/学生）、用户管理、审计日志 | 表 3-4；§8.1 表 8-1 | P2 命题/关系标注与命题裁定；P3 关系裁定/导出/查阅；P4 其余与教学 |
 | `frontend/components/*.js` | `SourcePane`（原文高亮+检索+定位）、`PropositionList`、`RelationEditor`、`GraphCanvas`（25%–400%、拖拽、双向定位）、`VersionCompare`（并排只读，单版本也展示）、`EmptyState`/`ErrorBanner`/`Dialog` | 表 3-4；UC-09/UC-10；BR-45/46 | P2 |
 | `frontend/stores/*.js` | `auth`（登录态/角色/`canExport`）、`task`（任务/文书上下文）、`annotation`（命题与关系草稿、`baseVersion`）、`adjudication`（工作台状态、草稿版本）、`notify` | 表 3-4 | P2–P4 |
 | `frontend/index.html` | 保留为入口与外壳；P1–P3 仍由 `server/app.js:40` 静态托管，P4 切 Vite 后由构建产物接管 | 表 3-4；§8.1 :733 | P1–P4 |
 
 - 构建前加载方式（建议）：`index.html` 内联脚本改为 `import`（原生 ES Module）或由 `api`/`domain` 挂到 `window.LAAS` 命名空间，二选一；不引入 Vue 之外的框架，不加 TypeScript 强迁移。
-- 视觉基线：保留现有页面版式与配色（`index.html` 样式区）；新增页面（命题/关系裁定工作台、教学、指南管理）延续同一视觉体系；原型参考 `prototype/index.html`（4903 行，早期静态稿）与 `大作业要求与demo/原型_最终页面_2.html`（4934 行，最新页面稿，含“指南管理”与四阶段定位）。
+- 视觉基线：保留现有页面版式与配色（`index.html` 样式区）；新增页面（命题/关系裁定工作台、教学、指南管理）延续同一视觉体系；原型参考 `prototype/index.html`（4903 行，早期静态稿）与 `docs/requirements/requirements-from-past-group-homework-and-class-sumarries/大作业要求与demo/原型_最终页面_2.html`（4934 行，最新页面稿，含“指南管理”与四阶段定位）。
 
 ## 4. 接口对接清单
 
@@ -110,18 +111,18 @@
 
 ### P2 四阶段标注/裁定工作台（对应后端 P2）
 
-1. 新增 `views/`：命题标注、关系标注、命题裁定、关系裁定；`components/`：`SourcePane`、`PropositionList`、`RelationEditor`、`GraphCanvas`、`VersionCompare`、`EmptyState`/`ErrorBanner`；`stores/`：`auth`、`task`、`annotation`、`adjudication`、`notify`。
-2. 切新接口：`proposition-versions/current`+`finalize`、`proposition-adjudication/*`、`relation-versions/current`+`submit`、`relation-adjudication/*`；同步删除旧 `/tasks/:id/annotations`、`/tasks/:id/adjudicate` 调用（后端 P2 起 410）。
+1. 新增 `views/`：命题标注、关系标注、命题裁定；`components/`：`SourcePane`、`PropositionList`、`RelationEditor`、`GraphCanvas`、`VersionCompare`、`EmptyState`/`ErrorBanner`；`stores/`：`auth`、`task`、`annotation`、`adjudication`、`notify`。关系裁定视图在 P3 新增（见 P3 第 3 条）。
+2. 切新接口：`proposition-versions/current`+`finalize`、`proposition-adjudication/*`、`relation-versions/current`+`submit`；同步删除旧 `/tasks/:id/annotations`、`/tasks/:id/adjudicate` 调用（后端 P2 起 410，按与 `backend-modules` 约定的分批顺序在页面切换确认后启用）。`relation-adjudication/*` 的界面与联调放在 P3。
 3. 图示：以 `renderGraph`（6619-6941）为蓝本抽为 `GraphCanvas`，改缩放为 25%–400%（`0.25`–`4.0`），布局存为 `DiagramLayoutDTO` 并调用布局保存接口（路径待确认）；图元语义统一（矩形=命题、●=S、○=A、+圆=J/M、框内/=I，BR-40）；支持点击图元定位原文、点击命题高亮图元（BR-41）；图元数≠命题数仅提示（F3），硬校验以服务端 422 为准。
 4. 多文书/文书级成员：待任务与文书接口冻结后接入“我的任务”与“创建任务”中的文书列表；文书级角色（`ANNOTATOR`/`ADJUDICATOR`）驱动入口显示。
-5. 幂等：finalize、关系提交、两类裁定提交由 `api/http.js` 自动生成 `Idempotency-Key`（≤64 字符，同一用户操作重试复用）；展示 `replayed:true` 为成功。
-6. 旧界面降级保留：指南管理、用户管理、审计日志、导出页沿用现有实现，保证可运行。
+5. 幂等：finalize、关系提交、两类裁定提交（命题裁定 P2、关系裁定 P3）由 `api/http.js` 自动生成 `Idempotency-Key`（≤64 字符，同一用户操作重试复用）；展示 `replayed:true` 为成功。
+6. 旧界面降级保留：指南管理、用户管理、审计日志、导出页沿用现有实现，保证可运行；前提是与 `backend-modules` 对齐分批 410 顺序（旧写接口在其对应前端页面切换确认后再启用 410，期间后端保留旧 handler）。
 
-### P3 导出、只读查阅、权限与校验体验（对应后端 P3）
+### P3 关系裁定、导出、只读查阅、权限与校验体验（对应后端 P3）
 
 1. 导出页改调 `POST/GET /tasks/:taskId/exports` 与 `GET /exports/:exportId/download`；格式 JSON/EXCEL/SVG/PNG/JPG；移除 `positions` 上传与本地布局覆盖（7132-7139）；展示导出记录与指南版本；按 `canExport` 显示入口。
 2. 结果查阅页调 `GET …/result`，只读复用 `GraphCanvas`；无任何编辑/提交入口（BR-66）；记录查阅由服务端写 `RESULT_VIEW`。
-3. 关系裁定工作台补齐：`blockingItems`（`PENDING_RELABEL`/`PENDING_TIE`/`PENDING_EXPERT`）清单与清零动作（`RESOLVE_RELABEL`/`REJECT`）、空关系声明（`declareNoRelation` + 理由≥10 字，BR-56）、专家裁决登记/回填/撤回、`granularityHint` 提示（只提示不预选）、`PENDING_REMAP` 仅作 warning。
+3. 新增关系裁定视图并接入 `relation-adjudication/*`（workspace/draft/submit）工作台：`blockingItems`（`PENDING_RELABEL`/`PENDING_TIE`/`PENDING_EXPERT`）清单与清零动作（`RESOLVE_RELABEL`/`REJECT`）、空关系声明（`declareNoRelation` + 理由≥10 字，BR-56）、专家裁决登记/回填/撤回、`granularityHint` 提示（只提示不预选）、`PENDING_REMAP` 仅作 warning；提交成功回显 `replayed`。
 4. 修订唯一命题集面板：新建/删除/合并/改边界/改类型（`kind` 五值，`changeReason≥10 字`），展示 `pending` 与受影响关系。
 5. 错误与权限提示统一：403（含 `FORBIDDEN_INDEPENDENCE`）、404、409、410、422 分别呈现；入口隐藏仅是体验，服务端为准（§6.8.1）。
 
@@ -136,13 +137,13 @@
 
 - **手测路径**（每阶段结束执行）：
   - P1：`npm start` → `http://localhost:3000/` 登录 → 创建任务/文书 → 标注 → 保存/提交 → 裁定 → 导出 → 结果查阅，全部与改动前一致，浏览器控制台无新报错。
-  - P2：命题框选→命题草稿→定版→（第二标注人）→命题裁定并提交→唯一命题集→关系标注（含嵌套端点）→关系提交→关系裁定草稿/提交→文书态流转为已裁定；单版本也可走通；迟到提交收到 409 并展示原因。
-  - P3：无导出权账号看不到导出入口且直接请求被 403；未全部裁定导出提示 409；重复导出复用快照并新增记录；只读查阅无编辑入口；`PENDING_RELABEL` 未清零时提交被 409 拦截并列出清单。
+  - P2：命题框选→命题草稿→定版→（第二标注人）→命题裁定并提交→唯一命题集→关系标注（含嵌套端点）→关系提交→文书态流转为待关系裁定；单版本也可走通；迟到提交收到 409 并展示原因。
+  - P3：关系裁定工作台草稿→（阻断项清零）→提交→文书态流转为已裁定（单版本也可走通，`PENDING_RELABEL` 未清零时提交被 409 拦截并列出清单）；无导出权账号看不到导出入口且直接请求被 403；未全部裁定导出提示 409；重复导出复用快照并新增记录；只读查阅无编辑入口。
   - P4：教师发布练习→学生提交→生成差异（不判对错）→教师复评→统计导出闭环；`npm run build` 成功且页面可部署。
 - **字符索引验证点**：
   1. 框选原文片段保存后 `source.slice(start, end) === text`（UTF-16 `[start,end)`），含 emoji/生僻字（代理对）文本时长度与后端 `textLengthUtf16`、`/documents/parse` 返回一致。
   2. 相邻区间 `[a,b)` 与 `[b,c)` 允许；重叠、空区间、越出裁判理由区间、跨段被拒绝并定位到具体命题（BR-21/23）。
-  3. 旧标注数据（`start/end` 已存）在标注页/结果页高亮位置正确（回归 `loadFinalAnnotations` 5743、`normalizedDiffText` 5788 相关逻辑）。
+  3. 旧标注数据（`start/end` 已存）在标注页/结果页高亮位置正确（回归 `loadFinalAnnotations` 5743、`normalizeDiffText` 5788 相关逻辑）。
   4. 全文检索（`doSourceSearch` 6400）与图示定位使用同一偏移换算，无 ±1 漂移。
 - **图示交互验证点**：
   1. 图元语义固定（矩形命题、●S、○A、+圆 J/M、框内/ I）；关系节点可作端点且嵌套呈两层（UC-08/UC-09 验收标准）。
