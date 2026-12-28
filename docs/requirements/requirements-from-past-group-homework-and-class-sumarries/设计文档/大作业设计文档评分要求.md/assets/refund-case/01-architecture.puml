@@ -1,0 +1,83 @@
+@startuml
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 17
+skinparam defaultFontColor #242139
+skinparam shadowing false
+skinparam ArrowColor #4C4369
+skinparam ArrowThickness 1.5
+skinparam ArrowFontSize 15
+skinparam BackgroundColor white
+skinparam Padding 4
+skinparam dpi 120
+skinparam TitleFontSize 21
+skinparam TitleFontColor #4B3280
+skinparam TitleFontStyle bold
+skinparam TitleBorderThickness 0
+skinparam TitleBackgroundColor white
+set separator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam PackageStyle folder
+skinparam PackageBorderColor #67598C
+skinparam PackageBackgroundColor #F7F6FC
+skinparam PackageFontSize 17
+skinparam PackageFontColor #503586
+skinparam PackageFontStyle bold
+skinparam ClassBorderColor #584F73
+skinparam ClassBackgroundColor white
+skinparam ClassHeaderBackgroundColor #F0ECFB
+skinparam ClassFontStyle bold
+skinparam ClassAttributeFontSize 16
+skinparam ClassStereotypeFontSize 15
+skinparam ClassStereotypeFontColor #136C74
+skinparam RoundCorner 0
+title 图 1　书店后端的退款申请包图
+hide members
+skinparam linetype ortho
+skinparam nodesep 39
+skinparam ranksep 68
+package "bookstore" as root #FFFFFF {
+  package "controller" as C {
+    class RefundController
+    class HttpResponse
+    RefundController -[hidden]right- HttpResponse
+  }
+  package "service::api" as SA #E9F7F5 {
+    interface RefundService <<interface>>
+    class ApplyResultVO
+    enum ApplyCode <<enumeration>>
+    RefundService -[hidden]right- ApplyResultVO
+    ApplyResultVO -[hidden]right- ApplyCode
+  }
+  package "service::impl" as SI {
+    class RefundServiceImpl
+    class RefundPolicy
+    RefundServiceImpl -[hidden]right- RefundPolicy
+  }
+  package "dao::api" as DA #E9F7F5 {
+    interface OrderDao <<interface>>
+    interface RefundDao <<interface>>
+    class SaveResult
+    OrderDao -[hidden]right- RefundDao
+    RefundDao -[hidden]right- SaveResult
+  }
+  package "dao::impl" as DI {
+    class OrderDaoImpl
+    class RefundDaoImpl
+    OrderDaoImpl -[hidden]right- RefundDaoImpl
+  }
+  package "entity" as E {
+    class OrderPO
+    class RefundRequestPO
+    OrderPO -[hidden]right- RefundRequestPO
+  }
+  C .right.> SA
+  SI .up.> SA
+  SI .left.> DA
+  DI .up.> DA
+  DI .right.> E
+  DA ..> E
+  SI ..> E
+  C -[hidden]down- DA
+}
+@enduml

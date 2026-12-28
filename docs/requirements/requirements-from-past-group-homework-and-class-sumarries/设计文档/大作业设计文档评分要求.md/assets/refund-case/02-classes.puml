@@ -1,0 +1,69 @@
+@startuml
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 17
+skinparam defaultFontColor #242139
+skinparam shadowing false
+skinparam ArrowColor #4C4369
+skinparam ArrowThickness 1.5
+skinparam ArrowFontSize 15
+skinparam BackgroundColor white
+skinparam Padding 4
+skinparam dpi 120
+skinparam TitleFontSize 21
+skinparam TitleFontColor #4B3280
+skinparam TitleFontStyle bold
+skinparam TitleBorderThickness 0
+skinparam TitleBackgroundColor white
+set separator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam PackageStyle folder
+skinparam PackageBorderColor #67598C
+skinparam PackageBackgroundColor #F7F6FC
+skinparam PackageFontSize 17
+skinparam PackageFontColor #503586
+skinparam PackageFontStyle bold
+skinparam ClassBorderColor #584F73
+skinparam ClassBackgroundColor white
+skinparam ClassHeaderBackgroundColor #F0ECFB
+skinparam ClassFontStyle bold
+skinparam ClassAttributeFontSize 16
+skinparam ClassStereotypeFontSize 15
+skinparam ClassStereotypeFontColor #136C74
+skinparam RoundCorner 0
+title 图 2　退款申请的接口与实现类
+hide empty members
+skinparam classAttributeFontName Menlo
+skinparam classAttributeFontSize 15
+skinparam classFontSize 20
+skinparam nodesep 50
+skinparam ranksep 61
+class RefundController {
+  + submit(orderId : String) : HttpResponse
+}
+interface RefundService <<interface>> #E9F7F5 {
+  + apply(readerId : String, orderId : String, now : Instant)\n    : ApplyResultVO
+}
+class RefundServiceImpl
+class RefundPolicy {
+  - window : Duration
+  + allows(signedAt : Instant, now : Instant)\n    : boolean
+}
+interface OrderDao <<interface>> #E9F7F5 {
+  + findSigned(readerId : String, orderId : String)\n    : Optional<OrderPO>
+}
+interface RefundDao <<interface>> #E9F7F5 {
+  + createOnce(orderId : String, now : Instant)\n    : SaveResult
+}
+class OrderDaoImpl
+class RefundDaoImpl
+RefundController .right.> RefundService
+RefundService <|.. RefundServiceImpl
+RefundServiceImpl .left.> RefundPolicy
+RefundServiceImpl ..> OrderDao
+RefundServiceImpl ..> RefundDao
+OrderDao <|.. OrderDaoImpl
+RefundDao <|.. RefundDaoImpl
+RefundController -[hidden]down- RefundPolicy
+RefundPolicy -[hidden]down- OrderDao
+@enduml

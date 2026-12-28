@@ -1,0 +1,71 @@
+@startuml
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 17
+skinparam defaultFontColor #242139
+skinparam shadowing false
+skinparam ArrowColor #4C4369
+skinparam ArrowThickness 1.5
+skinparam ArrowFontSize 15
+skinparam BackgroundColor white
+skinparam Padding 4
+skinparam dpi 120
+skinparam TitleFontSize 21
+skinparam TitleFontColor #4B3280
+skinparam TitleFontStyle bold
+skinparam TitleBorderThickness 0
+skinparam TitleBackgroundColor white
+set separator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam PackageStyle folder
+skinparam PackageBorderColor #67598C
+skinparam PackageBackgroundColor #F7F6FC
+skinparam PackageFontSize 17
+skinparam PackageFontColor #503586
+skinparam PackageFontStyle bold
+skinparam ClassBorderColor #584F73
+skinparam ClassBackgroundColor white
+skinparam ClassHeaderBackgroundColor #F0ECFB
+skinparam ClassFontStyle bold
+skinparam ClassAttributeFontSize 16
+skinparam ClassStereotypeFontSize 15
+skinparam ClassStereotypeFontColor #136C74
+skinparam RoundCorner 0
+title 图 3　数据对象与返回类型
+skinparam classAttributeFontName Menlo
+skinparam classAttributeFontSize 16
+skinparam ClassFontSize 19
+skinparam nodesep 60
+skinparam ranksep 55
+hide empty members
+class OrderPO {
+  - orderId : String
+  - readerId : String
+  - signedAt : Instant
+}
+class RefundRequestPO {
+  - requestId : String
+  - orderId : String
+  - createdAt : Instant
+  - status : String
+}
+OrderPO "1" -right- "0..1" RefundRequestPO : 申请退款
+class ApplyResultVO #E9F7F5 {
+  - code : ApplyCode
+  - requestId : String [0..1]
+}
+enum ApplyCode <<enumeration>> {
+  CREATED
+  ALREADY_APPLIED
+  ORDER_UNAVAILABLE
+  REFUND_EXPIRED
+}
+class SaveResult #E9F7F5 {
+  - created : boolean
+  - request : RefundRequestPO
+}
+SaveResult .up.> RefundRequestPO
+ApplyResultVO .right.> ApplyCode
+OrderPO -[hidden]down- ApplyResultVO
+ApplyCode -[hidden]right- SaveResult
+@enduml

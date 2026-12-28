@@ -1,0 +1,87 @@
+// 伪代码 6-1：submitRelationAdjudication —— 提交已保存草稿的关系裁定（固定次序）
+// 前置：已有 DRAFT 草稿（首次 PUT …/relation-adjudication/draft 创建，baseVersion: 0→1，并触发
+//       WorkflowPort.apply(tx, taskDocumentId, 'RELATION_ADJUDICATION_OPENED', actor)）
+async function submitRelationAdjudication(taskId, documentId, operatorId, cmd) {
+  let resolvedTaskDocumentId = null;                                // 供审计日志尽量带对象 ID
+  try {
+    // [1] 权限预检（不判状态）：非成员/非裁定人/兼任 → 403；失败同样写 ACCESS_DENIED 审计
+    await permissionService.assertCanAdjudicate({ userId: operatorId, taskId, documentId, stage: 'RELATION', action: 'SUBMIT' });
+    if (!cmd.idempotencyKey || cmd.idempotencyKey.length > 64) throw new DomainError(422, 'VALIDATION_IDEMPOTENCY_KEY_REQUIRED');
+
+    return await withTransaction(async (tx) => {                  // withTransaction：回调抛错/返回 !ok 一律 ROLLBACK
+      const td = await taskDocumentQueryPort.lockTaskDocument(tx, taskId, documentId); // SELECT … FOR UPDATE
+      resolvedTaskDocumentId = td.id;
+      await permissionService.assertCanAdjudicate({ userId: operatorId, taskId, documentId, stage: 'RELATION', action: 'SUBMIT', inTx: true });
+      const draft = await adjudicationRepo.findByRound(tx, td.id, 'RELATION', td.currentRound);
+      if (!draft) throw new DomainError(409, 'CONFLICT_DRAFT_NOT_FOUND');
+
+      // [5] 幂等查找先于状态/版本守卫：同 hash 直接重放（即使已 ADJUDICATED）；异 hash → 409
+      const requestHash = sha256(canonical({ operatorId, taskId, documentId, cmd }));
+      const key = { scope: 'RELATION_ADJUDICATION', scopeKey: String(td.id), idemKey: cmd.idempotencyKey };
+      const hit = await idempotencyStore.find(tx, key);
+      if (hit) {
+        if (hit.requestHash !== requestHash) throw new DomainError(409, 'CONFLICT_IDEMPOTENCY_KEY_REUSED');
+        return { ...hit.resultJson, replayed: true };              // 200 OK，不再校验状态/版本
+      }
+
+      // [6] 状态/版本守卫
+      if (td.docState === 'ADJUDICATED' || td.docState === 'EXPORTED') throw new DomainError(409, 'CONFLICT_STATE_DOCUMENT_LOCKED');
+      if (td.docState !== 'RELATION_ADJUDICATING') throw new DomainError(409, 'CONFLICT_STATE_NOT_RELATION_ADJUDICATING');
+      if (cmd.expectedDocVersion != null && cmd.expectedDocVersion !== td.version) throw new DomainError(409, 'CONFLICT_VERSION_STALE');
+      if (cmd.baseVersion !== draft.version) throw new DomainError(409, 'CONFLICT_VERSION_STALE');
+      const upsSet = await annotationQueryPort.getFormedPropositionSet(tx, td.id);
+      if (!upsSet) throw new DomainError(409, 'CONFLICT_UNIQUE_PROPOSITION_SET_NOT_FORMED');
+      const versions = await annotationQueryPort.listSubmittedRelationVersions(tx, td.id, td.currentRound);
+      const basedOn = (cmd.basedOnVersionIds ?? versions.map(v => v.id)).slice().sort((a, b) => a - b);
+      if (JSON.stringify(basedOn) !== JSON.stringify(versions.map(v => v.id).sort((a, b) => a - b)))
+        throw new DomainError(409, 'CONFLICT_NEW_VERSION_ARRIVED');
+
+      // [7] 待清零阻断集合（PENDING_RELABEL / PENDING_TIE / 专家待回填或挂起）；PENDING_REMAP 只进 warnings
+      const blocking = await pendingBlockChecker.collect(tx, td.id, td.currentRound);
+      if (blocking.length) throw new DomainError(409, 'CONFLICT_PENDING_ITEMS', { blockingItems: blocking });
+
+      // [8] 条目/动作/理由校验（私有 validateItems，5.4.1）+ 关系结构校验（共享 domain，F4 硬阻断）
+      validateItems(cmd, versions, upsSet);                        // 422 VALIDATION_ITEMS_INCOMPLETE / VALIDATION_REASON_TOO_SHORT / VALIDATION_ACTION_NOT_ALLOWED / VALIDATION_TARGET_UNKNOWN
+      const guideline = await guideQueryPort.getVersionWithTypes(tx, td.guidelineVersionId);
+      const vr = relationValidator.validate({ relations: candidateRelations(cmd, versions), propositions: upsSet.propositions, guideline, stage: 'F4', mode: 'SUBMIT' });
+      if (!vr.ok) throw new DomainError(422, vr.issues[0].bizCode, vr);
+
+      // [9] 结果集写入只经 annotation 端口（端口只写集，不调用图示校验）
+      const committed = await annotationResultPort.commitUniqueRelationSet(tx, {
+        taskId, taskDocumentId: td.id, adjudicationId: draft.id, guidelineVersionId: td.guidelineVersionId,
+        uniquePropositionSetId: upsSet.id, basedOnVersionIds: basedOn, items: cmd.items,
+        declareNoRelation: !!cmd.declareNoRelation, noRelationReason: cmd.noRelationReason, formedBy: operatorId,
+      });
+
+      // [11] 图示/角色一致性硬校验由服务调用共享 domain；失败抛 DomainError(422, report.bizCode) 并整体回滚
+      const layout = await annotationQueryPort.getWorkbenchOrComputedLayout(tx, draft.id, committed.uniqueRelations, upsSet.propositions);
+      const report = diagramConsistencyChecker.check({ propositions: upsSet.propositions, relations: committed.uniqueRelations, layout, stage: 'F4', declareNoRelation: !!cmd.declareNoRelation, noRelationReason: cmd.noRelationReason });
+      if (!report.consistent) throw new DomainError(422, report.bizCode, report);
+
+      // [13] 快照源（含终态布局 upsert diagram_layouts owner_type='UNIQUE_RELATION_SET'）→ kernel 快照机制
+      const source = await annotationResultPort.buildFinalSnapshotSource(tx, { taskId, taskDocumentId: td.id, uniqueRelationSetId: committed.uniqueRelationSetId, guidelineVersionId: td.guidelineVersionId });
+      const snap = await snapshotService.freeze(tx, source);
+
+      // [15] 裁定会话提交 + 状态唯一迁移 + 幂等记录 + 审计（同事务）
+      await adjudicationRepo.markSubmitted(tx, { adjudicationId: draft.id, uniquePropositionSetId: upsSet.id, uniqueRelationSetId: committed.uniqueRelationSetId, submittedAt: new Date() });
+      await adjudicationItemRepo.replaceSubmittedItems(tx, draft.id, cmd.items, operatorId);
+      const wf = await workflowPort.apply(tx, td.id, 'RELATION_ADJUDICATION_SUBMITTED', operatorId);
+      const data = { ok: true, taskId, taskDocumentId: td.id, adjudicationId: draft.id, uniqueRelationSetId: committed.uniqueRelationSetId, snapshotId: snap.snapshotId, snapshotHash: snap.contentHash, relationCount: committed.relationCount, declareNoRelation: !!cmd.declareNoRelation, docStatus: wf.docStatus, taskStatus: wf.taskStatus, docVersion: wf.docVersion, replayed: false, adjudicatedAt: new Date().toISOString() };
+      await idempotencyStore.save(tx, { ...key, requestHash, resultJson: data });
+      await auditService.record(tx, { eventType: 'RELATION_ADJUDICATION', action: 'relation.adjudication.submit', operatorId, taskId, taskDocumentId: td.id, entityType: 'adjudication', entityId: draft.id, result: 'SUCCESS', after: { uniqueRelationSetId: committed.uniqueRelationSetId, snapshotId: snap.snapshotId } });
+      return data;                                                 // [18] withTransaction 提交 → 200 { code:0, bizCode:'OK', data }
+    });
+  } catch (e) {
+    if (e instanceof DomainError) {
+      // 失败/拒绝审计（独立连接，不吞异常）：401/403 → ACCESS_DENIED·DENIED；422 → RELATION_ADJUDICATION·FAILED；
+      // 409 待清零阻断 → REJECTED；其他 409（状态/版本/幂等异内容/未形成等） → DENIED；500 → FAILED
+      const eventType = (e.status === 401 || e.status === 403) ? 'ACCESS_DENIED' : 'RELATION_ADJUDICATION';
+      const result = e.status >= 500 ? 'FAILED'
+        : e.status === 422 ? 'FAILED'
+        : (e.status === 409 && e.bizCode === 'CONFLICT_PENDING_ITEMS') ? 'REJECTED' : 'DENIED';
+      await auditService.recordDeniedOutsideTx(pool, { eventType, action: eventType === 'ACCESS_DENIED' ? 'access.denied' : 'relation.adjudication.rejected', operatorId, taskId, taskDocumentId: resolvedTaskDocumentId, result, after: { bizCode: e.bizCode } });
+      throw e;
+    }
+    throw e;
+  }
+}

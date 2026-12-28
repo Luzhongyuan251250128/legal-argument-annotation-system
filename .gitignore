@@ -46,6 +46,3 @@ venv/
 # ---- 运行时产物：后端导出的标注结果与论证图示 ----
 server/exports/*
 !server/exports/.gitkeep
-
-# ---- 本地待裁决清单（仅本地查看，不提交） ----
-docs/OPEN-QUESTIONS.md

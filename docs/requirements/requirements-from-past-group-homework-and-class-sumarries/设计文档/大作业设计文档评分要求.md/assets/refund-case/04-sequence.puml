@@ -1,0 +1,74 @@
+@startuml
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 17
+skinparam defaultFontColor #242139
+skinparam shadowing false
+skinparam ArrowColor #4C4369
+skinparam ArrowThickness 1.5
+skinparam ArrowFontSize 15
+skinparam BackgroundColor white
+skinparam Padding 4
+skinparam dpi 120
+skinparam TitleFontSize 21
+skinparam TitleFontColor #4B3280
+skinparam TitleFontStyle bold
+skinparam TitleBorderThickness 0
+skinparam TitleBackgroundColor white
+!pragma teoz true
+skinparam SequenceGroupBodyBackgroundColor transparent
+title 图 4　提交退款申请的顺序图
+hide footbox
+skinparam style strictuml
+skinparam Sequence {
+  MessageAlign center
+  ArrowFontName Menlo
+  ArrowFontSize 15
+  ArrowColor #4C4369
+  ArrowThickness 1.5
+  ParticipantBackgroundColor #F0ECFB
+  ParticipantBorderColor #695C8B
+  ParticipantFontStyle bold
+  ParticipantFontSize 16
+  LifeLineBorderColor #746B93
+  LifeLineBackgroundColor #E1D7F6
+  GroupBorderColor #7D7496
+  GroupBorderThickness 1.3
+  GroupBackgroundColor #F4F1FA
+  GroupHeaderFontColor #583991
+  GroupFontColor #12666C
+  GroupFontSize 15
+}
+skinparam ParticipantPadding 8
+skinparam SequenceMessageAlign center
+skinparam ResponseMessageBelowArrow false
+skinparam RoundCorner 0
+participant "client :\n客户端" as U
+participant "ctl :\nRefundController" as C
+participant "service :\nRefundServiceImpl" as S
+participant "orderDao :\nOrderDaoImpl" as O #E9F7F5
+participant "policy :\nRefundPolicy" as P
+participant "refundDao :\nRefundDaoImpl" as R #E9F7F5
+U -> C ++ : submit(orderId)
+C -> S ++ : apply(readerId, orderId, now)
+S -> O ++ : findSigned(readerId,\norderId)
+O -->> S -- : order
+alt order.isEmpty()
+  S -->> C : ApplyResultVO(\nORDER_UNAVAILABLE, null)
+else order.isPresent()
+  S -> P ++ : allows(order.get().signedAt(), now)
+  P -->> S -- : allowed
+  alt !allowed
+    S -->> C : ApplyResultVO(\nREFUND_EXPIRED, null)
+  else allowed
+    S -> R ++ : createOnce(orderId, now)
+    R -->> S -- : saved : SaveResult
+    alt saved.created()
+      S -->> C : ApplyResultVO(CREATED,\nsaved.request().requestId())
+    else !saved.created()
+      S -->> C : ApplyResultVO(ALREADY_APPLIED,\nsaved.request().requestId())
+    end
+  end
+end
+deactivate S
+C -->> U -- : HttpResponse(\nstatus, body)
+@enduml
