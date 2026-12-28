@@ -1,7 +1,10 @@
 # demo-defense 工作计划
 
+> 修订记录（2026-12-28）：补充参考材料基目录说明；B2/T4 的设计 C 编号改注 §1.4 表 1-2（附录 C 编号不同）。
+>
 > 对应 spec：`docs/specs/demo-defense.md`。日期：2026-12-28。本计划只写材料落盘、彩排与口径，不改运行代码与基线文档，不执行 git 命令。
 > 状态标记沿用 spec：可演示｜原型示意｜未实现｜待验证；未实测前一律按“待验证”处理。
+> 路径约定：`原型_最终页面_2.html`、`用例/05`、设计文档章节等参考材料均位于 `docs/requirements/requirements-from-past-group-homework-and-class-sumarries/` 下（详见 spec §2.1）。
 
 ## 1. 任务清单
 
@@ -10,7 +13,7 @@
 | T1 | 口径基线与材料索引：新建 `docs/demo/README.md`，含材料索引、现状/目标口径声明、能力状态登记（引用 spec §3.7，记录核实日期与依据行号）、预置账号矩阵、版本/提交号占位 | 无（即可开工） | UC-01～18 均带状态与依据；代码变动后按日期重核并注明 |
 | T2 | 环境与演示素材：新建 `docs/demo/rehearsal-checklist.md` 与 `docs/demo/assets/`（样例文书 `doc-a.txt`/`doc-b.txt`，虚构并标“演示样例”）；把 `docs/setup.md` 转成从建库到可演示的手工步骤、注册/授权流程、兜底素材清单 | `db-migration` 确认 schema/种子不变（先按现行 `schema.sql` 写，后同步） | 清单可照步执行；样例文书可直接用于手动录入与裁判理由提取；兜底素材标“待彩排产出” |
 | T3 | 演示脚本：`docs/demo/demo-script.md`，主链路 A（单标注人）、B（双人差异→裁定），四角色 + 教师/学生说明，每步含输入/预期/依据/状态，附备用路径与兜底表 | T1、T2；`qa-verify` 环境结论（可后补） | 每步有状态与出处；A/B 闭环；未实现能力只出现在“演示限制/口头说明”；彩排差异已回填 |
-| T4 | 答辩问答与口径红线：`docs/demo/qa-defense.md`，覆盖 Q-01～06、D-01～10、C-01～09、U-R3-01～03、spec §6.4 六条红线、“不要这样说”清单、追踪链示例、AI 使用与过程证据 | T1；`docs-acceptance` 终稿校对 | 每条给出 30 秒内可答口径 + 出处；红线清单可直接用于彩排互查 |
+| T4 | 答辩问答与口径红线：`docs/demo/qa-defense.md`，覆盖 Q-01～06、D-01～10、C-01～09（设计 §1.4 表 1-2；附录 C 编号不同）、U-R3-01～03、spec §6.4 六条红线、“不要这样说”清单、追踪链示例、AI 使用与过程证据 | T1；`docs-acceptance` 终稿校对 | 每条给出 30 秒内可答口径 + 出处；红线清单可直接用于彩排互查 |
 | T5 | 原型与界面说明：`docs/demo/prototype-notes.md`，三套界面（`prototype/index.html`、`frontend/index.html`、`原型_最终页面_2.html`）对照、页面→UC→现状/目标映射、截图口径 | 无（即可开工）；`frontend-dev` 拆分后更新 | 三套文件定位与用途无歧义；展示“指南管理”等仅原型内容时标注清楚 |
 | T6 | PPT 提纲：`docs/demo/ppt-outline.md`，按课程要求 6 要点组织，15 分钟配时，每页标注 5 分钟精简取舍；含测试/部署/安全、P1–P4、过程证据、个人理解 | T4；`team-lead` 定形式/时长；`qa-verify` 测试结论、`docs-acceptance` 文档清单 | 页序、配时、每页要点与素材来源齐全；“目标/原型”标注不省略 |
 | T7 | 彩排验证与证据回填：在 `rehearsal-checklist.md` 增彩排记录表（日期、版本、步骤、实测 vs 预期、差异与回填），证据放 `docs/demo/assets/evidence/` 或记录外部路径 | 环境可用（`qa-verify`/`team-lead` 确认）；T3 完成 | 干净环境按 A/B 走通并留证据；失败项登记并回写脚本；未测项保留“待验证” |
@@ -46,7 +49,7 @@
 | 编号 | 问题 | 建议默认口径 | 拍板方 |
 |---|---|---|---|
 | B1 | 答辩形式/时长、是否要求现场跑运行版 | 按 15 分钟准备并逐页标 5 分钟精简取舍；现场以运行版为主 + 录屏/截图兜底 | team-lead/用户 |
-| B2 | 指南版本与标签代码口径（v1.1 vs v1.2；GM-C vs SM-C） | 指南按设计 C-02 统一 v1.2；标签以运行库 SM-C 为准；材料均注“待甲方确认” | team-lead/用户 |
+| B2 | 指南版本与标签代码口径（v1.1 vs v1.2；GM-C vs SM-C） | 指南按设计 §1.4 表 1-2 的 C-02 统一 v1.2（附录 C 表 C-1 编号不同）；标签以运行库 SM-C 为准；材料均注“待甲方确认” | team-lead/用户 |
 | B3 | 演示材料落盘位置 | 统一 `docs/demo/`，不改 `docs/requirements/` | team-lead |
 | B4 | 是否要 PPT 成品（.pptx） | 只产出 Markdown 提纲；成品如需另派任务，不在本线范围 | team-lead/用户 |
 | B5 | 彩排环境与演示数据来源 | 按 `docs/setup.md` 本地起 MySQL+Node，手工注册预置账号、页面操作产生数据，不改 `database/`；环境不可用则录屏/截图+原型走查 | team-lead/qa-verify |
