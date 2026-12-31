@@ -2765,6 +2765,12 @@
 </head>
 
 <body>
+  <!-- MOCK 提示条（data-testid="mock-banner"）：默认隐藏，仅 ?mock=1 或 localStorage.laas_mock=1 时由入口模块显示 -->
+  <div id="mock-banner" data-testid="mock-banner" hidden
+    style="position:fixed;top:0;left:0;right:0;z-index:9999;background:#e69a32;color:#fff;font:12px/2 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center;letter-spacing:.3px">
+    MOCK 模式（仅联调/演示）· 部分接口返回 mock 数据，不得作为后端验收证据
+  </div>
+
   <div id="app">
 
     <!-- ============ 登录 / 注册 ============ -->
@@ -2787,13 +2793,13 @@
         <h2 style="margin-top:18px">欢迎回来</h2>
         <p class="login-subtitle">选择示例用户，或输入账号密码登录</p>
         <label class="login-field">登录账号
-          <input v-model="loginForm.username" placeholder="请输入用户名" autocomplete="username" required>
+          <input v-model="loginForm.username" data-testid="login-username" placeholder="请输入用户名" autocomplete="username" required>
         </label>
         <label class="login-field">密码
-          <input type="password" v-model="loginForm.password" placeholder="任意密码或留空" autocomplete="current-password">
+          <input type="password" v-model="loginForm.password" data-testid="login-password" placeholder="任意密码或留空" autocomplete="current-password">
         </label>
-        <p class="login-error">{{ loginError }}</p>
-        <button class="btn primary login-submit" type="submit">登录系统 →</button>
+        <p class="login-error" data-testid="login-error">{{ loginError }}</p>
+        <button class="btn primary login-submit" data-testid="login-submit" type="submit">登录系统 →</button>
         <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">
           <p class="login-role-hint" style="margin:0 0 8px">快捷登录：</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -2802,7 +2808,7 @@
             </button>
           </div>
         </div>
-        <p class="login-switch">还没有账号？<a href="#" @click.prevent="switchToRegister">立即注册</a></p>
+        <p class="login-switch">还没有账号？<a href="#" data-testid="login-register-toggle" @click.prevent="switchToRegister">立即注册</a></p>
         <p class="login-demo-note">新注册账号初始无裁判文书系统权限，需由任务创建者分配。</p>
       </form>
 
@@ -2828,9 +2834,9 @@
         <label class="login-field">确认密码
           <input type="password" v-model="registerForm.confirmPassword" minlength="6" placeholder="再次输入密码" required>
         </label>
-        <p class="login-error">{{ registerError }}</p>
-        <button class="btn primary login-submit" type="submit">创建账号 →</button>
-        <p class="login-switch">已有账号？<a href="#" @click.prevent="switchToLogin">返回登录</a></p>
+        <p class="login-error" data-testid="login-register-error">{{ registerError }}</p>
+        <button class="btn primary login-submit" data-testid="login-register-submit" type="submit">创建账号 →</button>
+        <p class="login-switch">已有账号？<a href="#" data-testid="login-login-toggle" @click.prevent="switchToLogin">返回登录</a></p>
       </form>
     </section>
 
@@ -2934,7 +2940,7 @@
             </div>
             <div class="heading-actions">
               <span class="tag blue">当前角色：{{ roleLabel(myRoles) }}</span>
-              <button class="btn primary" @click="createTask">创建并分配任务</button>
+              <button class="btn primary" data-testid="task-create-submit" @click="createTask">创建并分配任务</button>
             </div>
           </div>
           <div class="summary-grid">
@@ -3394,7 +3400,7 @@
               <button v-if="isResultView" class="btn primary" @click="openResultExport">
                 {{ resultViewMode === 'mine' ? '导出裁定结果' : '导出结果' }}
               </button>
-              <button v-if="!isResultView" class="btn primary" :disabled="isReadonlyView" @click="submitAnnotation">
+              <button v-if="!isResultView" class="btn primary" data-testid="prop-submit" :disabled="isReadonlyView" @click="submitAnnotation">
                 {{ annotateReadonlyLabel || '提交标注' }}
               </button>
             </div>
@@ -3645,7 +3651,7 @@
               <span v-if="unresolvedAdjudications.length" class="tag red">
                 未裁定 {{ unresolvedAdjudications.length }} 项
               </span>
-              <button class="btn primary" :disabled="unresolvedAdjudications.length > 0" @click="finishReview">
+              <button class="btn primary" data-testid="adj-save" :disabled="unresolvedAdjudications.length > 0" @click="finishReview">
                 {{ unresolvedAdjudications.length ? '请先完成全部裁定' : '保存裁定结果' }}
               </button>
             </div>
@@ -4014,7 +4020,7 @@
                 <input v-model="exportFilename"
                   style="display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:7px;padding:9px 10px">
                 <div style="margin-top:17px;display:flex;justify-content:flex-end">
-                  <button class="btn primary" @click="doExport">生成并下载</button>
+                  <button class="btn primary" data-testid="export-submit" @click="doExport">生成并下载</button>
                 </div>
               </div>
             </article>
@@ -4247,26 +4253,20 @@
     <div class="toast" :class="{show: toastVisible}">{{ toastMessage }}</div>
   </div>
 
-  <script>
+  <script type="module">
     /* =========================================================================
      * 论证标注工作台 · 前端逻辑
-     * 所有后端交互统一走下方 api 对象；部署时替换 API_BASE 为真实后端地址。
+     * P1 起本文件为原生 ES Module 入口（零构建，Vue 3 / axios 仍走 head 的 CDN global）：
+     * HTTP 层（api/http.js）、按域 api 模块（api/*.js，经 api/index.js 汇总）、
+     * 字符索引（domain/charIndex.js）与 mock（api/mock/*，默认关闭）统一从下方 import。
+     * 抽取前行为保持一致；部署时在 api/http.js 里替换 API_BASE 为真实后端地址。
      * ========================================================================= */
-
-    // 后端基址占位符：同域部署填 ''；前后端不同域时填后端地址
-    const API_BASE = '';
-
-    // 把后端返回的下载地址解析为可访问的完整 URL：
-    // - 后端已返回完整 http(s) URL 则直接使用
-    // - 后端返回相对路径（如 /exports/x.json）时拼上 API_BASE
-    // - 同域部署 API_BASE 为空，行为与之前一致
-    function resolveDownloadUrl(url) {
-      if (!url) return '';
-      const s = String(url);
-      if (/^https?:\/\//i.test(s)) return s;
-      const base = (API_BASE || '').replace(/\/+$/, '');
-      return base + (s.charAt(0) === '/' ? s : '/' + s);
-    }
+    import { resolveDownloadUrl } from './api/http.js';
+    import { api } from './api/index.js';
+    import { isMockEnabled } from './api/mock/index.js';
+    import {
+      utf16Length, sliceByRange, clampRange, findAllRanges, selectionToOffset
+    } from './domain/charIndex.js';
 
     // 快捷登录账号：仅保留系统管理员
     // 其他用户（创建者 / 标注者 / 裁定者）由管理员在「用户管理」中创建或用户自行注册后分配
@@ -4277,106 +4277,18 @@
 
     const { createApp, ref, reactive, computed, watch, nextTick } = Vue;
 
-    /* -------------------------------------------------------------------------
-     * axios 实例
-     * ----------------------------------------------------------------------- */
-    const http = axios.create({
-      baseURL: API_BASE,
-      timeout: 15000,
-      headers: { 'Content-Type': 'application/json' }
-    });
-
-    // 请求头自动附加 token
-    http.interceptors.request.use(cfg => {
-      const token = localStorage.getItem('auth_token');
-      if (token) cfg.headers.Authorization = 'Bearer ' + token;
-      return cfg;
-    }, err => Promise.reject(err));
-
-    // 统一解包：code === 0 时返回 data；401 触发登出
-    http.interceptors.response.use(
-      res => {
-        const body = res.data;
-        if (body && typeof body === 'object' && 'code' in body) {
-          if (body.code !== 0) return Promise.reject(new Error(body.message || '业务错误'));
-          return body.data;
-        }
-        return body;
-      },
-      err => {
-        const status = err.response && err.response.status;
-        const msg = (err.response && err.response.data && err.response.data.message)
-          || err.message || '网络请求失败';
-        if (status === 401) {
-          localStorage.removeItem('auth_token');
-          window.dispatchEvent(new CustomEvent('auth:unauthorized'));
-        }
-        return Promise.reject(new Error(msg));
-      }
-    );
+    // MOCK 提示条：仅当显式开启（?mock=1 或 localStorage.laas_mock=1，见 api/mock/index.js）时显示；默认关闭
+    const mockBannerEl = document.getElementById('mock-banner');
+    if (mockBannerEl && isMockEnabled()) mockBannerEl.hidden = false;
 
     /* -------------------------------------------------------------------------
-     * api 对象：所有后端接口集中声明
+     * HTTP 层与 api 对象（P1 已抽取，勿在本文件内联重建）
+     * - axios 实例、JWT 注入、双形态信封解包与 401 处理：./api/http.js
+     * - 按域 api 方法：./api/{auth,users,admin,guides,tasks,documents,annotation,
+     *   adjudication,exports,teaching}.js，经 ./api/index.js 汇总为同名同形的 api 对象
+     * - 调用点 `api.xxx(...)` 与错误处理（`e.message`）保持不变
      * ----------------------------------------------------------------------- */
-    const api = {
-      // 认证
-      login: (u, p) => http.post('/auth/login', { username: u, password: p }),
-      logout: () => http.post('/auth/logout'),
-      me: () => http.get('/auth/me'),
-      register: (d) => http.post('/auth/register', d),
 
-      // 用户
-      listUsers: () => http.get('/users'),
-      updateProfile: (d) => http.put('/users/me', d),
-      changePassword: (o, n) => http.put('/users/me/password', { currentPassword: o, newPassword: n }),
-      deactivateMe: () => http.post('/users/me/deactivate'), // 新增
-
-      // 管理员
-      adminListUsers: () => http.get('/admin/users'),
-      adminSetCreator: (id, grant) => http.put(`/admin/users/${id}/creator`, { grant }),
-      adminAuditLogs: (params) => http.get('/admin/audit-logs', { params }),
-      adminDeactivateUser: (id) => http.post(`/admin/users/${id}/deactivate`), // 新增
-
-      // 标签
-      listLabels: () => http.get('/labels'),
-      addLabel: (d) => http.post('/labels', d),
-      deleteLabel: (code) => http.delete(`/labels/${code}`),
-
-      // 任务
-      listTasks: (p) => http.get('/tasks', { params: p }),
-      createTasks: (d) => http.post('/tasks', d),
-      renameTask: (id, name) => http.put(`/tasks/${id}`, { name }),
-      resetTask: (id) => http.post(`/tasks/${id}/reset`),
-      updateAssignees: (id, a) => http.put(`/tasks/${id}/assignees`, { assigneeIds: a }),
-      updateAdjudicators: (id, a) => http.put(`/tasks/${id}/adjudicators`, { adjudicatorIds: a }),
-      bulkAssign: (ids, a) => http.post('/tasks/bulk-assign', { taskIds: ids, assigneeIds: a }),
-      bulkAdjudicators: (ids, a) => http.post('/tasks/bulk-adjudicators', { taskIds: ids, adjudicatorIds: a }),
-
-      // 标注
-      getAnnotations: (id) => http.get(`/tasks/${id}/annotations`),
-      saveAnnotations: (id, d) => http.put(`/tasks/${id}/annotations`, d),
-      submitAnnotations: (id) => http.post(`/tasks/${id}/annotations/submit`),
-      getFinalAnnotations: (id) => http.get(`/tasks/${id}/final`),
-
-      // 裁定
-      getReview: (id) => http.get(`/tasks/${id}/review`),
-      adjudicate: (id, d) => http.post(`/tasks/${id}/adjudicate`, d),
-
-      // 任务级标签快照
-      taskLabels: (id) => http.get(`/tasks/${id}/labels`),
-      // 文书解析
-      extractReason: (d) => http.post('/documents/extract-reason', d),
-      parseDocument: (form) => http.post('/documents/parse', form, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      }),
-
-      // 导出
-      exportPrepare: (d) => http.post('/exports', d),
-
-      // 教学
-      listPractice: () => http.get('/teaching/practice'),
-      publishPractice: (d) => http.post('/teaching/practice', d),
-    };
 
     /* =========================================================================
      * Vue 应用
@@ -5396,16 +5308,16 @@
 
         function showExtraction(start, end, method) {
           const text = sourceDocument.value;
-          start = Math.max(0, Math.min(text.length, start));
-          end = Math.max(start, Math.min(text.length, end));
-          if (start === end) {
+          // 字符索引口径：UTF-16 码元闭开区间 [start,end)（domain/charIndex.js）
+          const range = clampRange({ start, end }, utf16Length(text));
+          if (range.start === range.end) {
             notify('没有找到「裁判理由」范围；请检查文书内容或手动框选。');
             extractionRange.value = null;
             return;
           }
-          extractionRange.value = { start, end };
-          extractionPreview.value = text.slice(start, end).trim();
-          extractionStatus.value = method + ' · 字符位置 ' + start + '–' + end + ' · ' + (end - start) + ' 字';
+          extractionRange.value = { start: range.start, end: range.end };
+          extractionPreview.value = sliceByRange(text, range).trim();
+          extractionStatus.value = method + ' · 字符位置 ' + range.start + '–' + range.end + ' · ' + (range.end - range.start) + ' 字';
         }
         // 智能提取 —— POST /documents/extract-reason
         // 智能提取裁判理由 —— POST /documents/extract-reason
@@ -6400,11 +6312,9 @@
         function doSourceSearch() {
           const q = sourceSearch.query.trim();
           if (!q) { sourceSearch.matches = []; sourceSearch.activeIndex = -1; return; }
+          // 全文检索与图示定位共用同一 UTF-16 偏移换算（domain/charIndex.js）
           const text = sourceTextRaw.join('\n');
-          const lower = text.toLowerCase(), lq = q.toLowerCase();
-          const matches = [];
-          let i = 0, pos = lower.indexOf(lq, i);
-          while (pos > -1) { matches.push({ start: pos, end: pos + q.length }); i = pos + q.length; pos = lower.indexOf(lq, i); }
+          const matches = findAllRanges(text, q);
           sourceSearch.matches = matches;
           sourceSearch.activeIndex = matches.length ? 0 : -1;
         }
@@ -6419,27 +6329,11 @@
           });
         }
 
-        // 精确字符位置
+        // 精确字符位置（UTF-16 码元闭开区间 [start,end)）；DOM 偏移规则集中在 domain/charIndex.js
+        // 已知漂移（<p> 间 +1 与后端 source_text 的连续空行/空白差异）待真实文书验证后再修，P1 不改行为
         function getSelectionRange(selection) {
-          if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
-          const range = selection.getRangeAt(0);
-          const root = sourceTextEl.value;
-          if (!root) return null;
-          if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          let index = 0, start = null, end = null;
-          let prevP = null;
-          while (walker.nextNode()) {
-            const node = walker.currentNode;
-            const p = node.parentElement && node.parentElement.closest('p');
-            if (prevP && p && p !== prevP) index += 1;
-            if (node === range.startContainer) start = index + range.startOffset;
-            if (node === range.endContainer) end = index + range.endOffset;
-            index += node.textContent.length;
-            if (p) prevP = p;
-          }
-          if (start === null || end === null || start >= end) return null;
-          return { start, end };
+          const range = selectionToOffset(sourceTextEl.value, selection);
+          return range ? { start: range.start, end: range.end } : null;
         }
 
         function addProposition() {

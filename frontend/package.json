@@ -1,0 +1,11 @@
+{
+  "name": "laas-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LAAS 论证标注工作台前端（P1–P3 原生 ESM、零构建，CDN Vue 3 + axios；P4 切 Vite）",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs"
+  }
+}
