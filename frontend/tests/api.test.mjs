@@ -1,12 +1,16 @@
 /**
- * api/* 单测（T2 验收）：逐方法对照抽取前后 index.html:4321-4379 的调用形状
- * （方法名、HTTP 方法、路径、请求体/参数），并锁定方法集合无增无减。
+ * api/* 单测（T2 验收 + P2 T8/T9/T10/T13 更新）
+ *
+ * - 锁定 `api` 对象的方法集合（P2 已按 spec §4.4 清零旧写方法并接入版本化标注/命题裁定/任务容器与文书级成员）；
+ * - 逐方法对照调用形状（方法名、HTTP 方法、路径、请求体/参数/请求头）；
+ * - 回归：P2 写批已清零的方法必须**不存在**；P3 读/导出批（`getAnnotations`/`getFinalAnnotations`/
+ *   `exportPrepare`）仍保留旧路径（不早于 P3 清零）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { api, API_METHODS, authApi, usersApi, adminApi, guidesApi, tasksApi, documentsApi, annotationApi, adjudicationApi, exportsApi, teachingApi } from '../api/index.js';
-import { configureHttp, resetHttpClient } from '../api/http.js';
+import { configureHttp, resetHttpClient, IDEMPOTENCY_HEADER } from '../api/http.js';
 
 function makeFakeAxios() {
   const calls = [];
@@ -38,19 +42,28 @@ function withFakeHttp() {
   return axios;
 }
 
-/** 抽取前 index.html 的 35 个方法（顺序即 index.html 声明顺序） */
-const LEGACY_METHODS = [
+/** P2 方法集合（顺序与 `api/index.js` 汇总顺序一致） */
+const P2_METHODS = [
   'login', 'logout', 'me', 'register',
   'listUsers', 'updateProfile', 'changePassword', 'deactivateMe',
   'adminListUsers', 'adminSetCreator', 'adminAuditLogs', 'adminDeactivateUser',
-  'listLabels', 'addLabel', 'deleteLabel',
-  'listTasks', 'createTasks', 'renameTask', 'resetTask',
-  'updateAssignees', 'updateAdjudicators', 'bulkAssign', 'bulkAdjudicators',
-  'getAnnotations', 'saveAnnotations', 'submitAnnotations', 'getFinalAnnotations',
-  'getReview', 'adjudicate',
-  'taskLabels', 'extractReason', 'parseDocument',
+  'listLabels', 'taskLabels', 'listGuides', 'getGuide',
+  'listTasks', 'listMyTasks', 'createTask', 'getTask', 'updateTask', 'submitTask', 'terminateTask', 'resetTask',
+  'getTaskDocument', 'updateTaskDocumentMembers',
+  'getPropositionVersionCurrent', 'savePropositionVersionCurrent', 'finalizePropositionVersion',
+  'getRelationVersionCurrent', 'saveRelationVersionCurrent', 'submitRelationVersion', 'saveAnnotationDiagram',
+  'getAnnotations', 'getFinalAnnotations',
+  'getPropositionWorkspace', 'savePropositionDraft', 'submitPropositionAdjudication', 'reopenPersonalFinalization',
+  'extractReason', 'parseDocument', 'createDocument', 'listDocuments', 'getDocument', 'correctReason',
   'exportPrepare',
   'listPractice', 'publishPractice'
+];
+
+/** P2 写批已清零并删除的旧方法（spec §4.4） */
+const CLEARED_METHODS = [
+  'saveAnnotations', 'submitAnnotations', 'adjudicate', 'getReview',
+  'updateAssignees', 'updateAdjudicators', 'bulkAssign', 'bulkAdjudicators',
+  'addLabel', 'deleteLabel', 'createTasks', 'renameTask'
 ];
 
 /** name → [args, 期望调用]；期望调用 {method, url, data?, params?, headers?} */
@@ -71,29 +84,68 @@ const CASES = [
   ['adminDeactivateUser', [7], { method: 'POST', url: '/admin/users/7/deactivate' }],
 
   ['listLabels', [], { method: 'GET', url: '/labels' }],
-  ['addLabel', [{ code: 'X' }], { method: 'POST', url: '/labels', data: { code: 'X' } }],
-  ['deleteLabel', ['X'], { method: 'DELETE', url: '/labels/X' }],
+  ['taskLabels', [3], { method: 'GET', url: '/tasks/3/labels' }],
+  ['listGuides', [{ status: 'PUBLISHED' }], { method: 'GET', url: '/guides', params: { status: 'PUBLISHED' } }],
+  ['getGuide', [2], { method: 'GET', url: '/guides/2' }],
 
   ['listTasks', [{ page: 1 }], { method: 'GET', url: '/tasks', params: { page: 1 } }],
-  ['createTasks', [{ tasks: [] }], { method: 'POST', url: '/tasks', data: { tasks: [] } }],
-  ['renameTask', [3, '新名称'], { method: 'PUT', url: '/tasks/3', data: { name: '新名称' } }],
+  ['listMyTasks', [], { method: 'GET', url: '/tasks/my' }],
+  ['createTask', [{ name: 'T', documentIds: [1, 2] }], { method: 'POST', url: '/tasks', data: { name: 'T', documentIds: [1, 2] } }],
+  ['getTask', [3], { method: 'GET', url: '/tasks/3' }],
+  ['updateTask', [3, { documentIds: [1] }], { method: 'PUT', url: '/tasks/3', data: { documentIds: [1] } }],
+  ['submitTask', [3], { method: 'POST', url: '/tasks/3/submit' }],
+  ['terminateTask', [3], { method: 'POST', url: '/tasks/3/terminate', data: { confirm: true } }],
   ['resetTask', [3], { method: 'POST', url: '/tasks/3/reset' }],
-  ['updateAssignees', [3, [11, 12]], { method: 'PUT', url: '/tasks/3/assignees', data: { assigneeIds: [11, 12] } }],
-  ['updateAdjudicators', [3, [13]], { method: 'PUT', url: '/tasks/3/adjudicators', data: { adjudicatorIds: [13] } }],
-  ['bulkAssign', [[1, 2], [11]], { method: 'POST', url: '/tasks/bulk-assign', data: { taskIds: [1, 2], assigneeIds: [11] } }],
-  ['bulkAdjudicators', [[1, 2], [13]], { method: 'POST', url: '/tasks/bulk-adjudicators', data: { taskIds: [1, 2], adjudicatorIds: [13] } }],
+  ['getTaskDocument', [3, 9], { method: 'GET', url: '/tasks/3/documents/9' }],
+  ['updateTaskDocumentMembers', [3, 9, { annotatorIds: [11], adjudicatorId: 13 }],
+    { method: 'PUT', url: '/tasks/3/documents/9/members', data: { annotatorIds: [11], adjudicatorId: 13 } }],
+
+  ['getPropositionVersionCurrent', [3, 9], { method: 'GET', url: '/tasks/3/documents/9/proposition-versions/current' }],
+  ['savePropositionVersionCurrent', [3, 9, { baseVersion: 1, propositions: [] }],
+    { method: 'PUT', url: '/tasks/3/documents/9/proposition-versions/current', data: { baseVersion: 1, propositions: [] } }],
+  ['finalizePropositionVersion', [3, 9, { baseVersion: 1 }, 'K1'],
+    {
+      method: 'POST',
+      url: '/tasks/3/documents/9/proposition-versions/finalize',
+      data: { baseVersion: 1, idempotencyKey: 'K1' },
+      headers: { [IDEMPOTENCY_HEADER]: 'K1' }
+    }],
+  ['getRelationVersionCurrent', [3, 9], { method: 'GET', url: '/tasks/3/documents/9/relation-versions/current' }],
+  ['saveRelationVersionCurrent', [3, 9, { baseVersion: 1, relations: [], declareNoRelation: false }],
+    { method: 'PUT', url: '/tasks/3/documents/9/relation-versions/current', data: { baseVersion: 1, relations: [], declareNoRelation: false } }],
+  ['submitRelationVersion', [3, 9, { baseVersion: 1, relations: [], declareNoRelation: true, noRelationReason: '理由理由理由理由理由' }, 'K2'],
+    {
+      method: 'POST',
+      url: '/tasks/3/documents/9/relation-versions/submit',
+      data: { baseVersion: 1, relations: [], declareNoRelation: true, noRelationReason: '理由理由理由理由理由', idempotencyKey: 'K2' },
+      headers: { [IDEMPOTENCY_HEADER]: 'K2' }
+    }],
+  ['saveAnnotationDiagram', [3, 9, { layoutJson: { nodes: [], edges: [] }, layoutVersion: 1 }],
+    { method: 'PUT', url: '/tasks/3/documents/9/annotation-diagram', data: { layoutJson: { nodes: [], edges: [] }, layoutVersion: 1 } }],
 
   ['getAnnotations', [3], { method: 'GET', url: '/tasks/3/annotations' }],
-  ['saveAnnotations', [3, { propositions: [] }], { method: 'PUT', url: '/tasks/3/annotations', data: { propositions: [] } }],
-  ['submitAnnotations', [3], { method: 'POST', url: '/tasks/3/annotations/submit' }],
   ['getFinalAnnotations', [3], { method: 'GET', url: '/tasks/3/final' }],
 
-  ['getReview', [3], { method: 'GET', url: '/tasks/3/review' }],
-  ['adjudicate', [3, { items: [] }], { method: 'POST', url: '/tasks/3/adjudicate', data: { items: [] } }],
+  ['getPropositionWorkspace', [3, 9], { method: 'GET', url: '/tasks/3/documents/9/proposition-adjudication/workspace' }],
+  ['savePropositionDraft', [3, 9, { baseVersion: 1, items: [] }],
+    { method: 'PUT', url: '/tasks/3/documents/9/proposition-adjudication/draft', data: { baseVersion: 1, items: [] } }],
+  ['submitPropositionAdjudication', [3, 9, { baseVersion: 1, items: [] }, 'K3'],
+    {
+      method: 'POST',
+      url: '/tasks/3/documents/9/proposition-adjudication/submit',
+      data: { baseVersion: 1, items: [], idempotencyKey: 'K3' },
+      headers: { [IDEMPOTENCY_HEADER]: 'K3' }
+    }],
+  ['reopenPersonalFinalization', [3, 9, { annotatorId: 11, reason: '理由理由理由理由理由' }],
+    { method: 'POST', url: '/tasks/3/documents/9/proposition-adjudication/reopen-personal-finalization', data: { annotatorId: 11, reason: '理由理由理由理由理由' } }],
 
-  ['taskLabels', [3], { method: 'GET', url: '/tasks/3/labels' }],
   ['extractReason', [{ text: 'x' }], { method: 'POST', url: '/documents/extract-reason', data: { text: 'x' } }],
   ['parseDocument', ['FORM'], { method: 'POST', url: '/documents/parse', data: 'FORM', headers: { 'Content-Type': 'multipart/form-data' } }],
+  ['createDocument', [{ fileName: 'a.txt', text: 'x' }], { method: 'POST', url: '/documents', data: { fileName: 'a.txt', text: 'x' } }],
+  ['listDocuments', [{ caseType: 'ordinary' }], { method: 'GET', url: '/documents', params: { caseType: 'ordinary' } }],
+  ['getDocument', [5], { method: 'GET', url: '/documents/5' }],
+  ['correctReason', [3, 9, { reasonStart: 0, reasonEnd: 5 }],
+    { method: 'PUT', url: '/tasks/3/documents/9/reason', data: { reasonStart: 0, reasonEnd: 5 } }],
 
   ['exportPrepare', [{ taskId: 3 }], { method: 'POST', url: '/exports', data: { taskId: 3 } }],
 
@@ -101,10 +153,10 @@ const CASES = [
   ['publishPractice', [{ title: 't' }], { method: 'POST', url: '/teaching/practice', data: { title: 't' } }]
 ];
 
-test('api 方法集合与抽取前一致（35 个，无增无减、顺序相同）', () => {
-  assert.equal(API_METHODS.length, 35);
-  assert.deepEqual(API_METHODS, LEGACY_METHODS);
-  LEGACY_METHODS.forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
+test('api 方法集合为 P2 集合（无遗漏、顺序与汇总一致）', () => {
+  assert.equal(API_METHODS.length, P2_METHODS.length);
+  assert.deepEqual(API_METHODS, P2_METHODS);
+  P2_METHODS.forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
 });
 
 test('分域模块覆盖全部方法（各模块汇入 api 后无遗漏/覆盖冲突）', () => {
@@ -120,11 +172,11 @@ test('分域模块覆盖全部方法（各模块汇入 api 后无遗漏/覆盖�
     ...Object.keys(exportsApi),
     ...Object.keys(teachingApi)
   ];
-  assert.deepEqual([...grouped].sort(), [...LEGACY_METHODS].sort());
+  assert.deepEqual([...grouped].sort(), [...P2_METHODS].sort());
   assert.equal(new Set(grouped).size, grouped.length, '同一方法名不应出现在两个模块');
 });
 
-test('逐方法调用形状与抽取前一致（method/url/body/params/headers）', async () => {
+test('逐方法调用形状与契约一致（method/url/body/params/headers）', async () => {
   for (const [name, args, expected] of CASES) {
     const axios = withFakeHttp();
     await api[name](...args);
@@ -146,43 +198,33 @@ test('逐方法调用形状与抽取前一致（method/url/body/params/headers�
   }
 });
 
+test('CASES 覆盖全部方法（新增方法必须补调用形状断言）', () => {
+  const covered = CASES.map(([name]) => name).sort();
+  assert.deepEqual(covered, [...P2_METHODS].sort());
+});
+
 test('返回值原样透传（解包由 http.js 负责，api 层不加工）', async () => {
-  const axios = withFakeHttp();
-  const payload = { items: [{ id: 1 }] };
-  axios.calls.length = 0;
-  const original = axios.calls;
-  assert.ok(Array.isArray(original));
+  withFakeHttp();
   const result = await api.me();
   // fake axios 的 get 返回 body（未走拦截器），api 层不得改写
   assert.equal(result, null);
 });
 
-test('回归：旧调用仍指向旧路径（410 清零前不得误改，供 T8/T9/T10/T13/T15/T16 对照删除）', () => {
+test('回归：P2 写批已清零的旧方法不得存在（spec §4.4）', () => {
+  CLEARED_METHODS.forEach(name => {
+    assert.equal(api[name], undefined, `${name} 已随 P2 写批清零并删除`);
+  });
+});
+
+test('回归：P3 读/导出批旧路径仍保留（不早于 P3 清零）', async () => {
   const legacyPaths = {
-    saveAnnotations: '/tasks/1/annotations',
-    submitAnnotations: '/tasks/1/annotations/submit',
-    adjudicate: '/tasks/1/adjudicate',
-    updateAssignees: '/tasks/1/assignees',
-    updateAdjudicators: '/tasks/1/adjudicators',
-    bulkAssign: '/tasks/bulk-assign',
-    bulkAdjudicators: '/tasks/bulk-adjudicators',
-    addLabel: '/labels',
-    exportPrepare: '/exports'
+    getAnnotations: [1],
+    getFinalAnnotations: [1],
+    exportPrepare: [{}]
   };
-  return Promise.all(Object.entries(legacyPaths).map(async ([name, expectedUrl]) => {
+  for (const [name, args] of Object.entries(legacyPaths)) {
     const axios = withFakeHttp();
-    const argsByMethod = {
-      saveAnnotations: [1, {}],
-      submitAnnotations: [1],
-      adjudicate: [1, {}],
-      updateAssignees: [1, []],
-      updateAdjudicators: [1, []],
-      bulkAssign: [[1], []],
-      bulkAdjudicators: [[1], []],
-      addLabel: [{}],
-      exportPrepare: [{}]
-    };
-    await api[name](...argsByMethod[name]);
-    assert.equal(axios.calls[0].url, expectedUrl, `${name} 应仍为旧路径`);
-  }));
+    await api[name](...args);
+    assert.equal(axios.calls.length, 1, `${name} 仍应发起 1 次请求`);
+  }
 });

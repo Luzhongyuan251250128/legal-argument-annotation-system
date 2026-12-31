@@ -2,10 +2,12 @@
  * mock：命题标注定版（`POST /tasks/:taskId/documents/:documentId/proposition-versions/finalize`）
  *
  * 冻结依据：表 6-1 :417、表 6-3 :448（`finalizePropositionVersion`）、BE-Q3。
- * 响应 `PropositionVersionDTO` 字段取自表 6-4b：
- * `{annotationVersionId, stage, roundNo, versionNo, status, propositions, relations?, layout?}`。
- * 幂等备注：提交类 scope `PROPOSITION_FINALIZE` 的重放标记 `replayed` 未在冻结 DTO 中，
- * 故此处不返回该字段（P2 联调以服务端实际响应为准，见交付说明遗留项）。
+ * 响应 `PropositionVersionDTO` 字段取自表 6-4b 并经后端确认（spec §7.5 第 1 项）：
+ * `{annotationVersionId, taskId, taskDocumentId, documentId, stage, roundNo, versionNo, status,
+ * baseVersion, propositions, relations?, layout?}`；其中 `versionNo` 为业务版本号，
+ * `baseVersion` 为乐观锁列 `annotation_versions.version`（每次写入递增）。
+ * 幂等备注：提交类 scope `PROPOSITION_FINALIZE` 的重放标记 `replayed` 后端在响应中附带
+ * （`{...DTO, docStatus, taskStatus, docVersion, replayed}`），本 mock 只返回 DTO 字段。
  */
 import { ok, fail, reply, route, issue, requireIdempotencyKey } from './helpers.js';
 
@@ -55,6 +57,7 @@ export function buildPropositionVersionDTO(overrides = {}) {
     roundNo: 1,
     versionNo: 2,
     status: 'FROZEN',
+    baseVersion: 1,
     propositions: samplePropositions(),
     relations: [],
     layout: null,
@@ -83,7 +86,9 @@ export const propositionRoutes = [
 
     return reply(200, ok(buildPropositionVersionDTO({
       status: 'FROZEN',
-      versionNo: Math.max(1, body.baseVersion) + 1
+      versionNo: Math.max(1, body.baseVersion) + 1,
+      // 定版与后端一致：乐观锁列 `version` 递增（业务版本号 `versionNo` 不变）
+      baseVersion: Number(body.baseVersion) + 1
     })));
   })
 ];

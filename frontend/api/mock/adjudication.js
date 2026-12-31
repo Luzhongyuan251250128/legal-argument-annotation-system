@@ -5,9 +5,9 @@
  * 表 6-8（bizCode/图示一致性）、BE-Q3（`PropositionAdjudicationResultVO` 与 422 `data.issues` 形状）。
  *
  * 说明（契约漂移纪律，spec §7.2 风险 6）：
- * - `columns[]`（`PropositionVersionColumnDTO`/`RelationVersionColumnDTO`）与 `UniquePropositionSetDTO`
- *   的元素字段未在表 6-4b 或 backend 答复中逐字段冻结，本 mock 采用最小字段集，P2 联调以服务端实际
- *   返回为准并回写 spec §4；断言只锁已冻结字段（DTO 顶层、`blockingItems`、`warnings`、`granularityHint`）。
+ * - `columns[]` 元素字段已由后端确认（spec §7.5 第 3 项）：`{versionId, annotationVersionId,
+ *   annotatorId, annotatorName(可能为 null，前端降级展示), versionNo, status, propositions[]}`
+ *   （关系列以 `relations[]` 代替 `propositions[]`），本 mock 与之对齐。
  * - 不模拟幂等 `replayed`（服务端按 key+hash 判定；mock 恒 `false`）。
  */
 import { samplePropositions } from './proposition.js';
@@ -23,13 +23,14 @@ const docPattern = suffix => new RegExp('^' + DOC_PREFIX + suffix + '$');
  * 样例数据
  * ------------------------------------------------------------------------- */
 
-/** 命题裁定并排列（未冻结字段，最小集） */
+/** 命题裁定并排列（字段按后端确认的 columns[] 口径；见 spec §7.5 第 3 项） */
 export function buildPropositionColumns() {
   return [
     {
       annotatorId: 11,
       annotatorName: '标注员甲',
       versionId: 9001,
+      annotationVersionId: 9001,
       versionNo: 1,
       status: 'FROZEN',
       propositions: samplePropositions()
@@ -38,6 +39,7 @@ export function buildPropositionColumns() {
       annotatorId: 12,
       annotatorName: '标注员乙',
       versionId: 9002,
+      annotationVersionId: 9002,
       versionNo: 1,
       status: 'FROZEN',
       propositions: samplePropositions().map(p => ({ ...p }))
@@ -45,7 +47,7 @@ export function buildPropositionColumns() {
   ];
 }
 
-/** 关系裁定并排列（未冻结字段，最小集） */
+/** 关系裁定并排列（字段按后端确认的 columns[] 口径；见 spec §7.5 第 3 项） */
 export function buildRelationColumns() {
   const relation = {
     relCode: 'r1',
@@ -57,6 +59,7 @@ export function buildRelationColumns() {
       annotatorId: 11,
       annotatorName: '标注员甲',
       versionId: 9101,
+      annotationVersionId: 9101,
       versionNo: 1,
       status: 'SUBMITTED',
       declareNoRelation: false,
@@ -66,6 +69,7 @@ export function buildRelationColumns() {
       annotatorId: 12,
       annotatorName: '标注员乙',
       versionId: 9102,
+      annotationVersionId: 9102,
       versionNo: 1,
       status: 'SUBMITTED',
       declareNoRelation: false,

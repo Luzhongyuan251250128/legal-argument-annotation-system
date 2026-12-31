@@ -164,6 +164,7 @@ test('命题定版：带幂等键返回 PropositionVersionDTO（FROZEN）', () =
   assert.equal(typeof dto.annotationVersionId, 'number');
   assert.equal(typeof dto.roundNo, 'number');
   assert.equal(typeof dto.versionNo, 'number');
+  assert.equal(dto.baseVersion, 2, 'baseVersion 为乐观锁列（入参 baseVersion=1 写入后递增为 2）');
   assert.ok(Array.isArray(dto.propositions) && dto.propositions.length > 0);
   dto.propositions.forEach(p => {
     assert.equal(typeof p.propCode, 'string');

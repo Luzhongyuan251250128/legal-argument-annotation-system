@@ -2761,6 +2761,54 @@
         min-height: 300px;
       }
     }
+
+    /* ---------------------------------------------------------------------
+     * P2 新工作台（views/*、components/*）：GraphCanvas 独立 SVG 画布等
+     * ------------------------------------------------------------------- */
+    .graph-canvas {
+      overflow: auto;
+      max-height: 560px
+    }
+
+    .graph-canvas .graph-svg {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      pointer-events: auto
+    }
+
+    .graph-node-g {
+      cursor: pointer
+    }
+
+    .graph-node-g.readonly {
+      cursor: default
+    }
+
+    .graph-node-g.chosen rect,
+    .graph-node-g.chosen circle {
+      stroke: #1d4ed8;
+      stroke-width: 2.4
+    }
+
+    .prop-item.selected {
+      border-color: #1d4ed8
+    }
+
+    .cut-seg.selected {
+      background: #eef4ff
+    }
+
+    .cut-compare {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr))
+    }
+
+    .relation-item.selected {
+      border-color: #1d4ed8
+    }
   </style>
 </head>
 
@@ -2930,295 +2978,31 @@
           <button class="btn small" style="margin-top:12px" @click="returnToChoices">返回系统选择</button>
         </div>
 
-        <!-- 创建任务 -->
+        <!-- 创建任务（P2 T13：任务容器 + 数据池文书 + 文书级成员） -->
         <section v-if="permissions.canCreateTask" class="view" :class="{active: currentView === 'task'}">
           <div class="heading">
             <div>
               <div class="eyebrow">TASK SETUP · 任务创建者</div>
               <h1>创建标注任务</h1>
-              <div class="subhead">任务创建者上传裁判文书、配置标注标签体系，并将文书分配给标注人员。</div>
+              <div class="subhead">任务为容器：从数据池选择/导入文书，按文书分配标注员与裁定人（每文书恰 1 名裁定人、不得兼任），再提交任务。</div>
             </div>
             <div class="heading-actions">
               <span class="tag blue">当前角色：{{ roleLabel(myRoles) }}</span>
-              <button class="btn primary" data-testid="task-create-submit" @click="createTask">创建并分配任务</button>
             </div>
           </div>
-          <div class="summary-grid">
-            <article class="panel metric">
-              <div class="metric-label">已上传文书</div>
-              <div class="metric-value">{{ uploadedDocuments.length }} <span class="metric-caption">份</span></div>
-              <div class="metric-caption">支持批量导入</div>
-            </article>
-            <article class="panel metric">
-              <div class="metric-label">标签体系</div>
-              <div class="metric-value">{{ primaryLabels.length }} <span class="metric-caption">类一级标签</span></div>
-              <div class="metric-caption">可查看层级与标签定义</div>
-            </article>
-            <article class="panel metric">
-              <div class="metric-label">标注人员</div>
-              <div class="metric-value">{{ annotators.length }} <span class="metric-caption">人</span></div>
-              <div class="metric-caption">每份文书可分配给多人</div>
-            </article>
-            <article class="panel metric">
-              <div class="metric-label">标注指南</div>
-              <div class="metric-value">v1.2</div>
-              <div class="metric-caption">任务开始后标签体系锁定</div>
-            </article>
-          </div>
-          <div class="task-layout">
-            <article class="panel">
-              <div class="panel-head">
-                <div>
-                  <h2>上传标注数据</h2><span class="doc-meta">仅勾选的文书会被创建为任务</span>
-                </div>
-                <div class="panel-head-actions">
-                  <label>案例类型
-                    <select class="label-select" v-model="caseTypeFilter">
-                      <option value="all">全部类型</option>
-                      <option value="ordinary">普通案例</option>
-                      <option value="guiding">指导性案例</option>
-                      <option value="reference">参考案例</option>
-                    </select>
-                  </label>
-                  <button class="btn small primary" @click="fileInputEl && fileInputEl.click()">＋ 上传文件</button>
-                  <button class="btn small primary" @click="manualEntryOpen = true">输入文本</button>
-                  <input type="file" ref="fileInputEl" accept=".txt,.pdf,.doc,.docx,text/plain,application/pdf" multiple
-                    hidden @change="onFileUpload">
-                </div>
-              </div>
-              <div class="panel-body">
-                <div class="bulk-assignment">
-                  <div class="bulk-assignment-top">
-                    <label><input type="checkbox" :checked="isAllVisibleSelected" @change="toggleSelectAllVisible">
-                      全选当前筛选文件</label>
-                    <span class="bulk-selection-count">已选 {{ selectedDocumentIds.length }} 份文件</span>
-                  </div>
-                  <div class="bulk-assignment-controls">
-                    <div class="bulk-person-options">
-                      <span class="doc-meta">标注人员（替换）：</span>
-                      <span class="tag">{{ bulkAnnotatorIds.length }} 人</span>
-                      <button class="btn small" @click="openBulkAssigneePicker()">选择标注人员</button>
-                    </div>
-                    <div class="bulk-person-options">
-                      <span class="doc-meta">裁定者（替换，单选）：</span>
-                      <span class="tag">{{ bulkAdjudicatorIds.length }} 人</span>
-                      <button class="btn small" @click="openBulkAdjudicatorPicker()">选择裁定者</button>
-                    </div>
-                    <div style="display:flex;gap:7px">
-                      <button class="btn small primary"
-                        :disabled="!selectedDocumentIds.length || !bulkAnnotatorIds.length"
-                        @click="applyBulkAssignment">批量分配标注人员</button>
-                      <button class="btn small primary"
-                        :disabled="!selectedDocumentIds.length || !bulkAdjudicatorIds.length"
-                        @click="applyBulkAdjudicators">批量分配裁定者</button>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-if="manualEntryOpen" class="manual-entry">
-                  <label>文书名称（选填）
-                    <input v-model="manualDocumentName" maxlength="100" placeholder="如：测试文书 · 民间借贷纠纷">
-                  </label>
-                  <label>文书全文
-                    <textarea v-model="manualDocumentText" rows="6" placeholder="粘贴或输入文书全文"></textarea>
-                  </label>
-                  <div class="manual-entry-actions">
-                    <button class="btn small" @click="cancelManualEntry">取消</button>
-                    <button class="btn small primary" @click="saveManualEntry">添加文书</button>
-                  </div>
-                </div>
-
-                <div v-for="d in visibleDocuments" :key="d.id" class="uploaded-doc">
-                  <div class="doc-row">
-                    <input type="checkbox" class="document-select" :checked="selectedDocumentIds.includes(d.id)"
-                      :disabled="d.created || d.adjudicated"
-                      @change="toggleDocumentSelection(d.id, $event.target.checked)">
-                    <div class="doc-icon">{{ d.type }}</div>
-                    <div>
-                      <div class="doc-name" :title="d.created || d.adjudicated ? '已创建，不可重命名' : '双击可重命名'"
-                        @dblclick.stop="startEditDocName(d)">
-                        <template v-if="editingDocId === d.id">
-                          <input class="doc-name-input" v-model="editingDocName" maxlength="255" @click.stop
-                            @keydown.enter.prevent="saveDocName(d)" @keydown.esc.prevent="cancelEditDocName"
-                            @blur="saveDocName(d)">
-                        </template>
-                        <template v-else>
-                          <span>{{ d.name }}</span>
-                          <button v-if="!d.created && !d.adjudicated" class="doc-name-edit" type="button" title="重命名"
-                            @click.stop="startEditDocName(d)">✎</button>
-                        </template>
-                      </div>
-                      <div class="doc-meta">{{ caseTypeName(d.caseType) }} · {{ d.detail }}</div>
-                    </div>
-                    <span class="tag" :class="d.adjudicated ? 'green' : ''">
-                      {{ d.adjudicated ? '已裁定' : (d.created ? '已创建' : '已导入') }}
-                    </span>
-                  </div>
-                  <div class="document-assignment" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <button class="btn small" :disabled="d.adjudicated || d.annotationSubmitted"
-                      @click="openDocAssigneePicker(d)">
-                      分配标注人员 · 已选 {{ d.assignees.length }} 人
-                    </button>
-                    <button class="btn small" :disabled="d.adjudicated" @click="openDocAdjudicatorPicker(d)">
-                      指定裁定者 · 已选 {{ d.adjudicatorIds.length }} 人
-                    </button>
-                    <span v-if="d.adjudicated" class="doc-meta">（已锁定）</span>
-                  </div>
-                </div>
-                <div v-if="!visibleDocuments.length" class="doc-meta">该案例类型暂无文书。</div>
-
-                <!-- 智能提取 -->
-                <div class="extract-box">
-                  <div class="extract-top">
-                    <strong>智能提取「裁判理由」</strong>
-                    <span class="tag blue">需求 §2.1.2</span>
-                  </div>
-                  <div class="extract-field">
-                    <label>自定义文档名称
-                      <input v-model="documentName" maxlength="100">
-                    </label>
-                    <label>案例类型
-                      <select v-model="extractCaseType">
-                        <option value="ordinary">普通案例（规则匹配）</option>
-                        <option value="guiding">指导性案例（裁判要旨定位）</option>
-                        <option value="reference">参考案例（参考要旨定位）</option>
-                      </select>
-                    </label>
-                    <label>提取策略
-                      <select v-model="extractStrategy">
-                        <option value="auto">自动（按案例类型选择）</option>
-                        <option value="keyword">关键词定位</option>
-                        <option value="rules">规则匹配</option>
-                      </select>
-                    </label>
-                  </div>
-                  <label class="muted" style="display:block;font-size:10px;margin-bottom:4px">
-                    文书全文（演示文本，可编辑并手动校正）
-                  </label>
-                  <textarea class="extract-source" ref="extractSourceEl" v-model="sourceDocument"
-                    spellcheck="false"></textarea>
-                  <div class="extract-actions">
-                    <button class="btn small primary" @click="runExtraction('auto')">自动提取裁判理由</button>
-                    <button class="btn small" @click="runExtraction('rules')">规则匹配</button>
-                    <button class="btn small" @click="useExtractionSelection">用选中文字修正范围</button>
-                    <button class="btn small" :disabled="!extractionRange" @click="saveExtraction">保存提取结果</button>
-                  </div>
-                  <div class="muted" style="font-size:10px;margin:3px 0">
-                    指导性 / 参考案例优先按明确关键词定位；普通案例使用规则匹配，也可在全文框选范围人工修正。
-                  </div>
-                  <div class="extract-preview" :class="{empty: !extractionPreview}" aria-live="polite">
-                    {{ extractionPreview || '尚未提取。请执行自动提取、规则匹配，或框选文书片段进行人工修正。' }}
-                  </div>
-                  <div class="extract-status">{{ extractionStatus }}</div>
-                </div>
-              </div>
-            </article>
-
-            <aside class="panel">
-              <div class="panel-head">
-                <h3>标签体系与人员分配</h3><span class="tag">特权用户配置</span>
-              </div>
-              <div class="panel-body">
-                <strong style="font-size:12px">标注标签 <span class="tag">指南 v1.2</span></strong>
-                <div class="guide-box">
-                  <div class="label-group">
-                    <div class="label-group-title">
-                      <span>一级标签 <span class="muted">· {{ primaryLabels.length }} 类</span></span>
-                    </div>
-                    <div class="label-chip-list">
-                      <span v-for="l in primaryLabels" :key="l.code" class="editable-chip">
-                        <b>{{ l.code }}</b> {{ l.name }}
-                        <button @click="removeLabel('primary', l.code)">×</button>
-                      </span>
-                    </div>
-                    <div v-if="availablePrimaryLabels.length" class="label-options">
-                      <button v-for="l in availablePrimaryLabels" :key="l.code" class="label-option"
-                        @click="addLabel('primary', l.code)">
-                        + {{ l.code }} · {{ l.name }}
-                      </button>
-                    </div>
-                    <div v-else class="muted" style="font-size:10px;margin-top:6px">文档提供的标签已全部启用</div>
-                  </div>
-                  <div class="label-group">
-                    <div class="label-group-title">
-                      <span>二级标签 <span class="muted">· {{ secondaryLabels.length }} 类</span></span>
-                    </div>
-                    <div class="label-chip-list">
-                      <span v-for="l in secondaryLabels" :key="l.code" class="editable-chip">
-                        <b>{{ l.code }}</b> {{ l.name }}
-                        <button @click="removeLabel('secondary', l.code)">×</button>
-                      </span>
-                    </div>
-                    <div v-if="availableSecondaryLabels.length" class="label-options">
-                      <button v-for="l in availableSecondaryLabels" :key="l.code" class="label-option"
-                        @click="addLabel('secondary', l.code)">
-                        + {{ l.code }} · {{ l.name }}
-                      </button>
-                    </div>
-                    <div v-else class="muted" style="font-size:10px;margin-top:6px">文档提供的标签已全部启用</div>
-                  </div>
-                </div>
-                <div class="people" style="margin-top:9px"><i v-for="a in annotators" :key="a.id">{{ a.shortName }}</i>
-                </div>
-              </div>
-            </aside>
-          </div>
+          <create-task @notify="notify" @state-changed="loadTasks"></create-task>
         </section>
 
-        <!-- 已创建任务 -->
+        <!-- 已创建任务（P2 T13：任务容器 + 文书级成员，替代旧批量分配/改派） -->
         <section v-if="permissions.canViewTasks" class="view" :class="{active: currentView === 'tasks'}">
           <div class="heading">
             <div>
               <div class="eyebrow">TASK MANAGEMENT</div>
               <h1>已创建任务</h1>
-              <div class="subhead">未裁定任务可直接增删标注者与裁定者；裁定完成后的人员配置将锁定。</div>
+              <div class="subhead">任务为容器：成员按文书维护（每文书恰 1 名裁定人、不得兼任）；任务可提交、重置或终止。</div>
             </div>
           </div>
-          <article class="panel">
-            <div class="panel-head">
-              <h2>已创建任务状态</h2>
-              <span class="tag">{{ createdTasks.length }} 个任务</span>
-            </div>
-            <div class="panel-body">
-              <div class="task-status-list">
-                <div v-if="!createdTasks.length" class="task-status-empty">暂无已创建任务。</div>
-                <div v-for="d in createdTasks" :key="d.id" class="task-status-row">
-                  <div class="task-status-head">
-                    <div class="task-status-details">
-                      <div class="doc-name">{{ d.name }}</div>
-                      <span class="tag" :class="d.adjudicated ? 'green' : (d.annotationSubmitted ? 'amber' : '')">
-                        {{ taskStatusFor(d) }}
-                      </span>
-                    </div>
-                    <div class="heading-actions" style="margin:0">
-                      <button v-if="!d.adjudicated" class="btn small danger" @click="confirmDeleteTask(d)">删除任务</button>
-                      <button class="btn small primary task-status-action" :disabled="!d.adjudicated"
-                        @click="gotoExport(d)">导出结果</button>
-                    </div>
-                  </div>
-                  <div class="task-status-people" :class="{locked: d.adjudicated}">
-                    <div class="task-status-people-group">
-                      <span class="task-status-people-label">标注人员：</span>
-                      <span class="tag">{{ d.assignees.length }} 人</span>
-                      <button class="btn small" :disabled="d.adjudicated || d.annotationSubmitted"
-                        @click="openTaskAssigneePicker(d)">选择标注人员</button>
-                    </div>
-                    <div class="task-status-people-group">
-                      <span class="task-status-people-label">裁定者：</span>
-                      <span class="tag">{{ d.adjudicatorIds.length }} 人</span>
-                      <button class="btn small" :disabled="d.adjudicated"
-                        @click="openTaskAdjudicatorPicker(d)">选择裁定者</button>
-                      <span v-for="uid in d.adjudicatorIds.filter(id => !adjudicatorOptions.some(opt => opt.id === id))"
-                        :key="uid" class="tag" style="margin-left:6px">
-                        {{ uid }} (已注销)
-                      </span>
-                    </div>
-                    <span v-if="d.adjudicated" class="task-status-locked-note">已裁定任务的人员配置已锁定</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </article>
+          <task-manage @notify="notify" @state-changed="loadTasks"></task-manage>
         </section>
 
         <!-- 用户管理（管理员） -->
@@ -3328,49 +3112,24 @@
           </article>
         </section>
 
-        <!-- 我的任务 -->
-        <section v-if="permissions.canAnnotate || permissions.canAdjudicate" class="view"
-          :class="{active: currentView === 'my-tasks'}">
+        <!-- 我的任务（P2 T13：按 taskDocuments[] 与 docState 展示入口） -->
+        <section class="view" :class="{active: currentView === 'my-tasks'}">
           <div class="heading">
             <div>
               <div class="eyebrow">MY TASKS</div>
               <h1>我的任务</h1>
-              <div class="subhead">查看分配给你的任务及状态；已裁定任务仅可查看裁定结果。</div>
+              <div class="subhead">按文书展示你参与的任务（`GET /tasks/my` 的 `taskDocuments[]`）；入口按文书阶段与你的角色分流。</div>
             </div>
             <div class="heading-actions">
               <span class="tag blue">当前角色：{{ roleLabel(myRoles) }}</span>
             </div>
           </div>
-          <article class="panel">
-            <div class="panel-head">
-              <h2>任务列表</h2>
-              <span class="tag">{{ myTasks.length }} 个任务</span>
-            </div>
-            <div class="panel-body">
-              <div class="my-tasks-list">
-                <div v-if="!myTasks.length" class="task-status-empty">当前没有分配给你的任务。</div>
-                <div v-for="d in myTasks" :key="d.id" class="my-task-card" tabindex="0" @click="openMyTask(d)"
-                  @keydown.enter="openMyTask(d)">
-                  <div class="my-task-card-head">
-                    <div class="my-task-card-name">{{ d.name }}</div>
-                    <span class="tag" :class="myTaskStatusFor(d).cls">{{ myTaskStatusFor(d).label }}</span>
-                  </div>
-                  <div class="my-task-card-meta">{{ caseTypeName(d.caseType) }} · {{ d.detail }}</div>
-                  <div class="my-task-card-foot">
-                    <span class="my-task-card-role">{{ myTaskRoleFor(d) }}</span>
-                    <span class="my-task-card-enter" :class="{ disabled: myTaskEnterLabel(d).disabled }">
-                      {{ myTaskEnterLabel(d).label }}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </article>
+          <my-tasks @notify="notify" @open="openTaskDocument"></my-tasks>
         </section>
 
-        <!-- 命题标注 / 裁定结果 -->
+        <!-- 裁定结果（P3 T16 前的兼容只读查阅；新标注/裁定工作台见下方 P2 视图） -->
         <section v-if="permissions.canAnnotate || permissions.canAdjudicate" class="view"
-          :class="{active: currentView === 'annotate' || currentView === 'result'}">
+          :class="{active: currentView === 'result'}">
           <div class="heading">
             <div>
               <div class="eyebrow">{{ isResultView ? (resultViewMode === 'mine' ? 'MY ANNOTATION' : 'FINAL RESULT') :
@@ -3399,9 +3158,6 @@
                 : (annotateReadonlyLabel || '已裁定 · 只读') }}</span>
               <button v-if="isResultView" class="btn primary" @click="openResultExport">
                 {{ resultViewMode === 'mine' ? '导出裁定结果' : '导出结果' }}
-              </button>
-              <button v-if="!isResultView" class="btn primary" data-testid="prop-submit" :disabled="isReadonlyView" @click="submitAnnotation">
-                {{ annotateReadonlyLabel || '提交标注' }}
               </button>
             </div>
           </div>
@@ -3630,8 +3386,100 @@
           </div>
         </section>
 
-        <!-- 冲突裁定 -->
-        <section v-if="permissions.canAdjudicate" class="view" :class="{active: currentView === 'arbitrate'}">
+        <!-- P2 命题标注工作台（T8；views/PropositionAnnotate.js） -->
+        <section class="view" :class="{active: currentView === 'prop-annotate'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">PROPOSITION ANNOTATION · 命题标注</div>
+              <h1>命题标注</h1>
+              <div class="subhead">
+                <template v-if="activeWorkbench.taskId">
+                  任务文书：<strong>{{ activeWorkbench.documentTitle }}</strong> · 框选原文 → 命题草稿（baseVersion）→ 定版（Idempotency-Key）；要素类型只读展示 v1.2 已发布类型。
+                </template>
+                <template v-else>请先在“我的任务”中选择一份文书。</template>
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag blue">标注者 · {{ profile.displayName }}</span>
+              <button class="btn small" @click="go('my-tasks')">返回我的任务</button>
+            </div>
+          </div>
+          <proposition-annotate v-if="activeWorkbench.taskId"
+            :key="'pa-' + activeWorkbench.taskId + '-' + activeWorkbench.documentId"
+            :task-id="activeWorkbench.taskId"
+            :document-id="activeWorkbench.documentId"
+            :document-title="activeWorkbench.documentTitle"
+            :source-text="activeWorkbench.sourceText"
+            :reason-start="activeWorkbench.reasonStart"
+            :reason-end="activeWorkbench.reasonEnd"
+            :doc-version="activeWorkbench.docVersion"
+            :guideline-version-id="activeWorkbench.guidelineVersionId"
+            :readonly="activeWorkbench.readonly"
+            @notify="notify" @submitted="onWorkbenchSubmitted" @state-changed="loadTasks"></proposition-annotate>
+          <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份文书。</div>
+        </section>
+
+        <!-- P2 关系标注工作台（T10；views/RelationAnnotate.js） -->
+        <section class="view" :class="{active: currentView === 'rel-annotate'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">RELATION ANNOTATION · 关系标注</div>
+              <h1>关系标注</h1>
+              <div class="subhead">
+                <template v-if="activeWorkbench.taskId">
+                  任务文书：<strong>{{ activeWorkbench.documentTitle }}</strong> · 关系端点引用唯一命题集；空关系须显式声明并填写不少于 10 字理由。
+                </template>
+                <template v-else>请先在“我的任务”中选择一份文书。</template>
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag blue">标注者 · {{ profile.displayName }}</span>
+              <button class="btn small" @click="go('my-tasks')">返回我的任务</button>
+            </div>
+          </div>
+          <relation-annotate v-if="activeWorkbench.taskId"
+            :key="'ra-' + activeWorkbench.taskId + '-' + activeWorkbench.documentId"
+            :task-id="activeWorkbench.taskId"
+            :document-id="activeWorkbench.documentId"
+            :document-title="activeWorkbench.documentTitle"
+            :source-text="activeWorkbench.sourceText"
+            :doc-version="activeWorkbench.docVersion"
+            :readonly="activeWorkbench.readonly"
+            @notify="notify" @submitted="onWorkbenchSubmitted" @state-changed="loadTasks"></relation-annotate>
+          <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份文书。</div>
+        </section>
+
+        <!-- P2 命题裁定工作台（T9；views/PropositionAdjudicate.js） -->
+        <section class="view" :class="{active: currentView === 'prop-adjudicate'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">PROPOSITION ADJUDICATION · 命题裁定</div>
+              <h1>命题裁定</h1>
+              <div class="subhead">
+                <template v-if="activeWorkbench.taskId">
+                  任务文书：<strong>{{ activeWorkbench.documentTitle }}</strong> · 系统并排展示各标注人版本、不自动判定；由裁定人逐条显式选择动作后提交。
+                </template>
+                <template v-else>请先在“我的任务”中选择一份文书。</template>
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag blue">裁定人 · {{ profile.displayName }}</span>
+              <button class="btn small" @click="go('my-tasks')">返回我的任务</button>
+            </div>
+          </div>
+          <proposition-adjudicate v-if="activeWorkbench.taskId"
+            :key="'padj-' + activeWorkbench.taskId + '-' + activeWorkbench.documentId"
+            :task-id="activeWorkbench.taskId"
+            :document-id="activeWorkbench.documentId"
+            :document-title="activeWorkbench.documentTitle"
+            @notify="notify" @submitted="onWorkbenchSubmitted" @state-changed="loadTasks"></proposition-adjudicate>
+          <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份文书。</div>
+        </section>
+
+        <!-- 旧“标注结果比对与裁定”入口已退场（P2 T9/T14）：旧 POST /tasks/:id/adjudicate 调用已清零，
+             命题裁定改由 views/PropositionAdjudicate.js 承担；关系裁定工作台按分期在 P3（T11）提供。
+             本段旧模板保留为不可达（v-if="false"），随 P3 T17 清理。 -->
+        <section v-if="false" class="view" :class="{active: currentView === 'arbitrate'}">
           <div class="heading">
             <div>
               <div class="eyebrow">HUMAN REVIEW</div>
@@ -3848,8 +3696,9 @@
           </div>
         </section>
 
-        <!-- 裁定者重标工作台 -->
-        <section v-if="permissions.canAdjudicate" class="view" :class="{active: currentView === 'reannotate'}">
+        <!-- 旧“裁定者重标工作台”入口已退场（P2 T9/T14）：命题裁定改由 views/PropositionAdjudicate.js 承担；
+             本段旧模板保留为不可达（v-if="false"），随 P3 T17 清理。 -->
+        <section v-if="false" class="view" :class="{active: currentView === 'reannotate'}">
           <div class="heading">
             <div>
               <div class="eyebrow">ADJUDICATOR WORKBENCH</div>
@@ -4267,6 +4116,13 @@
     import {
       utf16Length, sliceByRange, clampRange, findAllRanges, selectionToOffset
     } from './domain/charIndex.js';
+    // P2（T7–T13）新增：视图 / 组件 / 领域模块（原生 ESM，零构建）
+    import CreateTask from './views/CreateTask.js';
+    import TaskManage from './views/TaskManage.js';
+    import MyTasks from './views/MyTasks.js';
+    import PropositionAnnotate from './views/PropositionAnnotate.js';
+    import RelationAnnotate from './views/RelationAnnotate.js';
+    import PropositionAdjudicate from './views/PropositionAdjudicate.js';
 
     // 快捷登录账号：仅保留系统管理员
     // 其他用户（创建者 / 标注者 / 裁定者）由管理员在「用户管理」中创建或用户自行注册后分配
@@ -4293,7 +4149,7 @@
     /* =========================================================================
      * Vue 应用
      * ========================================================================= */
-    createApp({
+    const app = createApp({
       setup() {
 
         /* ========== 会话与用户 ========== */
@@ -4368,16 +4224,30 @@
           if (!uid) return { isAdmin: false, isCreator: false, canCreateTask: false, canViewTasks: false, canAnnotate: false, canAdjudicate: false, canExport: false, canManageUsers: false };
           const isAdmin = myRoles.value.includes('admin');
           const isCreator = isAdmin || myRoles.value.includes('creator');
+          // P2（T13）：文书级角色来自 `taskDocuments[].myRoles`（服务端为准，前端入口显隐仅为体验）
+          const docRoles = myDocumentRoles.value;
+          const canExportAccount = !!(currentUser.value && currentUser.value.canExport === true);
           return {
             isAdmin,
             isCreator,
             canCreateTask: isCreator,
             canViewTasks: isCreator,
-            canAnnotate: uploadedDocuments.some(d => d.created && isUserAnnotator(d, uid)),
-            canAdjudicate: uploadedDocuments.some(d => d.created && isUserAdjudicator(d, uid)),
-            canExport: isCreator,
+            canAnnotate: docRoles.includes('ANNOTATOR') || uploadedDocuments.some(d => d.created && isUserAnnotator(d, uid)),
+            canAdjudicate: docRoles.includes('ADJUDICATOR') || uploadedDocuments.some(d => d.created && isUserAdjudicator(d, uid)),
+            canExport: isCreator || canExportAccount,
             canManageUsers: isAdmin
           };
+        });
+
+        /** 当前用户在任务文书上的角色集合（`GET /tasks`/`/tasks/my` 的 `taskDocuments[].myRoles`） */
+        const myDocumentRoles = computed(() => {
+          const set = new Set();
+          uploadedDocuments.forEach(t => {
+            (Array.isArray(t.taskDocuments) ? t.taskDocuments : []).forEach(doc => {
+              (Array.isArray(doc.myRoles) ? doc.myRoles : []).forEach(r => set.add(String(r).toUpperCase()));
+            });
+          });
+          return Array.from(set);
         });
 
         // 完整可用视图（用于权限判断与路由跳转）
@@ -4389,13 +4259,13 @@
           if (p.canManageUsers) views.push('user-admin');
           if (p.canManageUsers) views.push('audit-logs');
           if (p.canAnnotate || p.canAdjudicate) views.push('my-tasks');
-          if (p.canAnnotate) views.push('annotate');
-          if (p.canAdjudicate) views.push('arbitrate');
-          if (p.canAdjudicate) views.push('reannotate');
+          // P2 新工作台（入口由「我的任务」按文书阶段分流；服务端 403 为准）
+          if (p.canAnnotate) { views.push('prop-annotate'); views.push('rel-annotate'); }
+          if (p.canAdjudicate) views.push('prop-adjudicate');
           return views;
         });
 
-        // 顶部导航只展示主要入口；标注/裁定页通过「我的任务」卡片进入
+        // 顶部导航只展示主要入口；标注/裁定工作台通过「我的任务」文书卡片进入
         const navItems = computed(() => {
           const p = permissions.value;
           const items = [];
@@ -4412,14 +4282,15 @@
         const viewHistory = ref([]);
 
         function go(id, isBack) {
-          const allowed = allowedViews.value.concat(['export', 'result']);
-          if (!allowed.includes(id) && id !== 'export' && id !== 'result') {
+          const extra = ['export', 'result', 'prop-annotate', 'rel-annotate', 'prop-adjudicate'];
+          const allowed = allowedViews.value.concat(extra);
+          if (!allowed.includes(id)) {
             notify('当前账号无权查看此页面。');
             return;
           }
           if (!isBack && currentView.value && currentView.value !== id) viewHistory.value.push(currentView.value);
           currentView.value = id;
-          if (id === 'annotate' || id === 'result' || id === 'reannotate') nextTick(renderGraph);
+          if (id === 'result') nextTick(renderGraph);
           if (id === 'user-admin') loadAdminUsers();
           if (id === 'audit-logs') loadAuditLogs(1);
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4428,7 +4299,7 @@
           const allowed = allowedViews.value.concat(['export', 'result']);
           while (viewHistory.value.length) {
             const prev = viewHistory.value.pop();
-            if (prev !== currentView.value && (allowed.includes(prev) || prev === 'result')) { go(prev, true); return; }
+            if (prev !== currentView.value && allowed.includes(prev)) { go(prev, true); return; }
           }
           returnToChoices();
         }
@@ -4793,6 +4664,8 @@
         }
 
         async function confirmPersonPicker() {
+          // P2 T13/T14：任务级分配（PUT /tasks/:id/assignees、/adjudicators，P2 写批 410
+          // GONE_TASK_LEVEL_ASSIGNMENT）已清零；成员改由文书级 PUT …/members 维护（views/CreateTask.js、views/TaskManage.js）。
           const p = personPicker;
           if (p.scope === 'bulk') {
             if (p.kind === 'assignee') bulkAnnotatorIds.value = p.selected.slice();
@@ -4800,47 +4673,8 @@
             p.open = false;
             return;
           }
-          const doc = uploadedDocuments.find(d => d.id === p.docId);
-          if (!doc) { p.open = false; return; }
-
-          const prevAssignees = doc.assignees.slice();
-          const prevAdjudicators = doc.adjudicatorIds.slice();
-          let nextAssignees = prevAssignees;
-          let nextAdjudicators = prevAdjudicators;
-
-          if (p.kind === 'assignee') {
-            nextAssignees = p.selected.slice();
-            nextAdjudicators = prevAdjudicators.filter(jid => !nextAssignees.includes(jid));
-          } else {
-            nextAdjudicators = p.selected.slice();
-            nextAssignees = prevAssignees.filter(aid => !nextAdjudicators.includes(aid));
-          }
-
-          if (doc.created && nextAssignees.length === 0) {
-            notify('已创建任务至少需要保留一名标注人员。');
-            return;
-          }
-
-          try {
-            if (JSON.stringify(prevAdjudicators) !== JSON.stringify(nextAdjudicators)) {
-              await api.updateAdjudicators(doc.id, nextAdjudicators);
-              doc.adjudicatorIds = nextAdjudicators;
-              doc.adjudicated = false;
-            }
-            if (JSON.stringify(prevAssignees) !== JSON.stringify(nextAssignees)) {
-              const res = await api.updateAssignees(doc.id, nextAssignees);
-              doc.assignees = nextAssignees;
-              doc.annotationSubmitted = !!(res && res.allSubmitted);
-              doc.adjudicated = false;
-            }
-            p.open = false;
-            const removed = prevAssignees.filter(id => !nextAssignees.includes(id));
-            notify(removed.length
-              ? '人员已更新；' + removed.length + ' 名被移除标注者的记录已删除。'
-              : '人员配置已保存。');
-          } catch (e) {
-            notify('保存失败：' + e.message);
-          }
+          p.open = false;
+          notify('任务级分配已下线：请在“已创建任务”中按文书维护成员（每文书恰 1 名裁定人、不得兼任）。');
         }
         /* ========== 文书重命名（仅未创建任务前可用） ========== */
         const editingDocId = ref(null);
@@ -4865,19 +4699,10 @@
         }
 
         async function saveDocName(d) {
-          if (editingDocId.value !== d.id) return;
-          const newName = (editingDocName.value || '').trim();
-          if (!newName || newName === d.name) { cancelEditDocName(); return; }
-          if (newName.length > 255) { notify('名称过长。'); return; }
-          try {
-            await api.renameTask(d.id, newName);
-            d.name = newName;
-            cancelEditDocName();
-            notify('文书已重命名为「' + newName + '」。');
-          } catch (e) {
-            notify('重命名失败：' + e.message);
-            // 保留输入框，便于用户修改后再次尝试
-          }
+          // P2 T13：旧 `PUT /tasks/:id` 重命名语义废止（`PUT /tasks/:taskId` 仅 DRAFT 且整体替换 documentIds）；
+          // 文书标题在 `POST /documents` 定名。
+          cancelEditDocName();
+          notify('文书重命名已下线：文书标题在导入数据池（POST /documents）时定名。');
         }
         function closeTaskPeopleDialog() {
           taskPeopleDialog.open = false;
@@ -4992,45 +4817,13 @@
           else selectedDocumentIds.value = selectedDocumentIds.value.filter(x => x !== id);
         }
 
-        // 批量分配标注人员 —— POST /tasks/bulk-assign
-        async function applyBulkAssignment() {
-          const ids = selectedDocumentIds.value.filter(id => !uploadedDocuments.find(d => d.id === id).adjudicated);
-          if (!ids.length) return;
-          if (!bulkAnnotatorIds.value.length) {
-            const hasCreated = uploadedDocuments.some(d => ids.includes(d.id) && d.created);
-            if (hasCreated) {
-              notify('所选任务中已有创建任务，至少需要保留一名标注人员。');
-              return;
-            }
-            return;
-          }
-          try {
-            await api.bulkAssign(ids, bulkAnnotatorIds.value.slice());
-            await loadTasks();
-            selectedDocumentIds.value = [];
-            notify('已为 ' + ids.length + ' 份文件替换分配标注人员。');
-          } catch (e) { notify('批量分配失败：' + e.message); }
+        // P2 T13/T14：旧批量分配（POST /tasks/bulk-assign、POST /tasks/bulk-adjudicators，P2 写批 410
+        // GONE_TASK_LEVEL_ASSIGNMENT）已清零；成员改为按文书经 views/CreateTask.js / views/TaskManage.js 维护。
+        function applyBulkAssignment() {
+          notify('批量分配已下线：请在“已创建任务”中按文书维护成员。');
         }
-
-        // 批量分配裁定者 —— POST /tasks/bulk-adjudicators
-        async function applyBulkAdjudicators() {
-          const ids = selectedDocumentIds.value.filter(id => !uploadedDocuments.find(d => d.id === id).adjudicated);
-          if (!ids.length || !bulkAdjudicatorIds.value.length) return;
-          if (bulkAdjudicatorIds.value.length > 1) {
-            notify('每个任务只允许一个裁定者，请只选择一人。');
-            return;
-          }
-          try {
-            await api.bulkAdjudicators(ids, bulkAdjudicatorIds.value.slice());
-            uploadedDocuments.forEach(d => {
-              if (ids.includes(d.id)) {
-                d.adjudicatorIds = bulkAdjudicatorIds.value.slice();
-                d.adjudicated = false;
-              }
-            });
-            selectedDocumentIds.value = [];
-            notify('已为 ' + ids.length + ' 份文件替换分配裁定者。');
-          } catch (e) { notify('批量分配失败：' + e.message); }
+        function applyBulkAdjudicators() {
+          notify('批量分配已下线：请在“已创建任务”中按文书维护成员。');
         }
 
         /* ========== 管理员 · 用户权限管理 ========== */
@@ -5128,34 +4921,10 @@
           return `${y}-${m}-${day} ${h}:${min}:${s}`;
         }
 
-        // 创建并分配任务 —— POST /tasks
+        // P2 T13/T14：旧创建入口（`POST /tasks` 旧批量 `{tasks:[...]}` + `sourceText` 入参）已废止；
+        // 新流程由 views/CreateTask.js 承担（任务容器 + 数据池文书 + 文书级成员 + E01 提交）。
         async function createTask() {
-          if (!selectedDocumentIds.value.length) { notify('请先勾选要创建任务的文书。'); return; }
-          const selected = uploadedDocuments.filter(d => selectedDocumentIds.value.includes(d.id));
-          const pending = selected.filter(d => !d.created);
-          const ready = pending.filter(d => d.assignees.length > 0);
-          const already = selected.length - pending.length;
-          const notAssigned = pending.length - ready.length;
-          try {
-            if (ready.length) {
-              await api.createTasks({
-                tasks: ready.map(d => ({
-                  id: d.id,
-                  name: d.name,
-                  caseType: d.caseType,
-                  assignees: d.assignees,
-                  adjudicatorIds: d.adjudicatorIds
-                }))
-              });
-              await loadTasks();
-            }
-            selectedDocumentIds.value = [];
-            const extra = [];
-            if (notAssigned) extra.push(notAssigned + ' 份未分配标注人员');
-            if (already) extra.push(already + ' 份已创建');
-            if (!ready.length) notify(extra.length ? '未创建新任务：' + extra.join('、') + '。' : '所选文书无可创建的任务。');
-            else notify('已创建 ' + ready.length + ' 个任务' + (extra.length ? '；另有 ' + extra.join('、') + '。' : '。'));
-          } catch (e) { notify('创建失败：' + e.message); }
+          notify('创建入口已升级：请在“创建标注任务”中按任务容器 + 数据池文书 + 文书级成员创建并提交。');
         }
 
         const createdTasks = computed(() => uploadedDocuments.filter(d => d.created && d.assignees.length > 0));
@@ -5169,131 +4938,27 @@
           return { ordinary: '普通案例', guiding: '指导性案例', reference: '参考案例' }[t] || '普通案例';
         }
 
-        /* ========== 手动输入 & 文件上传 ========== */
+        // P2 T13：旧手动录入/文件上传入口随 `POST /tasks`（旧 `sourceText` 入参）废止而退场，
+        // 文书导入改由 views/CreateTask.js 调 `POST /documents`（数据池）完成。
         function cancelManualEntry() {
           manualEntryOpen.value = false;
           manualDocumentName.value = '';
           manualDocumentText.value = '';
         }
-        // 手动输入文书：本地新建后由 createTask 或上传接口统一提交
         async function saveManualEntry() {
-          const text = manualDocumentText.value.trim();
-          if (!text) { notify('请先输入文书全文。'); return; }
-          let name = manualDocumentName.value.trim();
-          if (!name) name = '手动录入文书 ' + (uploadedDocuments.length + 1);
-          try {
-            const created = await api.createTasks({
-              tasks: [{
-                name,
-                sourceText: text,
-                caseType: caseTypeFilter.value === 'all' ? 'ordinary' : caseTypeFilter.value,
-                assignees: [],
-                adjudicatorIds: [],
-                isDraft: true
-              }]
-            });
-            const newDoc = (created && created.items && created.items[0]) || {
-              id: 'T' + Date.now(), type: '文本', name,
-              detail: '手动输入 · 文书原文可校正 · 可分配标注人员',
-              caseType: caseTypeFilter.value === 'all' ? 'ordinary' : caseTypeFilter.value,
-              assignees: [], adjudicatorIds: [],
-              created: false, annotationSubmitted: false, adjudicated: false
-            };
-            uploadedDocuments.push(newDoc);
-            documentName.value = name;
-            sourceDocument.value = text;
-            cancelManualEntry();
-            notify('文书文本已添加，可执行裁判理由提取并分配标注人员。');
-          } catch (e) { notify('添加失败：' + e.message); }
+          notify('文书导入已迁移：请在“创建标注任务”中导入数据池文书（POST /documents）。');
         }
-        // 支持 TXT / PDF / Word 批量上传
-        async function onFileUpload(e) {
-          const files = Array.from(e.target.files || []);
-          if (!files.length) return;
-          e.target.value = '';
-
-          let success = 0, failCount = 0;
-          const errors = [];
-
-          for (const file of files) {
-            try {
-              const text = await extractTextFromFile(file);
-              await createDocumentFromFile(file.name, text);
-              success++;
-            } catch (err) {
-              console.error('[upload]', file.name, err);
-              errors.push(file.name + ': ' + (err.message || '解析失败'));
-              failCount++;
-            }
-          }
-
-          // 上传完成后同步刷新界面
-          documentName.value = success ? documentName.value : '';
-          await loadTasks();
-
-          if (failCount === 0) {
-            notify('已导入 ' + success + ' 份文书');
-          } else if (success === 0) {
-            notify('全部导入失败：' + (errors[0] || '未知错误'));
-          } else {
-            notify('已导入 ' + success + ' 份；' + failCount + ' 份失败（详见控制台）');
-          }
+        async function onFileUpload() {
+          notify('文件上传已迁移：请在“创建标注任务”中导入数据池文书（POST /documents）。');
         }
-
-        // 根据扩展名选择解析方式
-        async function extractTextFromFile(file) {
-          const name = (file.name || '').toLowerCase();
-          if (name.endsWith('.txt')) {
-            return await readFileAsText(file);
-          }
-          // PDF / DOCX 交给后端解析
-          const form = new FormData();
-          form.append('file', file);
-          const result = await api.parseDocument(form);
-          return (result && result.text) || '';
+        async function extractTextFromFile() {
+          return '';
         }
-
-        function readFileAsText(file) {
-          return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(new Error('读取文件失败'));
-            reader.readAsText(file, 'UTF-8');
-          });
+        function readFileAsText() {
+          return Promise.resolve('');
         }
-
-        // 把解析后的文本创建为任务草稿
-        async function createDocumentFromFile(fileName, text) {
-          const caseType = caseTypeFilter.value === 'all' ? 'ordinary' : caseTypeFilter.value;
-          try {
-            const created = await api.createTasks({
-              tasks: [{
-                name: fileName,
-                sourceName: fileName,
-                sourceText: text,
-                caseType,
-                assignees: [],
-                adjudicatorIds: [],
-                isDraft: true
-              }]
-            });
-            const newDoc = (created && created.items && created.items[0]) || {
-              id: 'T' + Date.now() + Math.random().toString(36).slice(2, 6),
-              type: fileName.split('.').pop().toUpperCase(),
-              name: fileName,
-              sourceName: fileName,
-              detail: '已导入 · 可分配标注人员',
-              caseType,
-              assignees: [],
-              adjudicatorIds: [],
-              created: false,
-              annotationSubmitted: false,
-              adjudicated: false
-            };
-            uploadedDocuments.push(newDoc);
-          } catch (e) {
-            throw new Error('后端保存失败：' + e.message);
-          }
+        async function createDocumentFromFile() {
+          throw new Error('文书导入已迁移到数据池接口（POST /documents）');
         }
 
         /* ========== 智能提取裁判理由 ========== */
@@ -5363,12 +5028,10 @@
           totalPoints: 0,
           agreedPoints: 0
         });
-        // 从后端拉取比对数据（进入标注页时触发）
-        async function loadCutComparison(taskId) {
-          try {
-            const data = await api.getReview(taskId);
-            if (data && data.cutComparison) Object.assign(cutComparison, data.cutComparison);
-          } catch (e) { /* 静默失败 */ }
+        // P2 T8/T9/T14：旧“双人切割比对”（`GET /tasks/:id/review`）调用已清零；
+        // 并排数据统一用 workspace 的 `columns`（views/PropositionAdjudicate.js + components/VersionCompare.js）。
+        async function loadCutComparison() {
+          /* 已下线：不再请求旧 /review */
         }
 
         /* ========== 我的任务 ========== */
@@ -5425,66 +5088,70 @@
           }
           return { label: '进入 →', disabled: false };
         }
-        async function openMyTask(d) {
-          const uid = currentUserId.value;
-          if (d.adjudicated) {
-            activeResultDocumentId.value = d.id;
+        /**
+         * P2（T13/T8/T9/T10）工作台上下文：由「我的任务」按文书行触发，按入口视图加载文书原文后跳转。
+         * 结果查阅（`view === 'result'`）在 P2 仍走旧只读结果页（P3 T16 改为 `GET …/result`）。
+         */
+        const activeWorkbench = reactive({
+          taskId: null,
+          documentId: null,
+          documentTitle: '',
+          sourceText: '',
+          reasonStart: null,
+          reasonEnd: null,
+          docVersion: null,
+          guidelineVersionId: null,
+          readonly: false
+        });
+
+        async function openTaskDocument(payload) {
+          const task = payload && payload.task ? payload.task : null;
+          const taskDocument = payload && payload.taskDocument ? payload.taskDocument : null;
+          const view = payload && payload.view ? payload.view : '';
+          if (!task || !taskDocument || !view) return;
+
+          if (view === 'result') {
+            // P3 T16 前的兼容只读查阅：旧结果页按任务维度读取（仅单文书任务可用）
+            const docs = Array.isArray(task.taskDocuments) ? task.taskDocuments : [];
+            if (docs.length > 1) {
+              notify('多文书任务的结果查阅将在 P3 提供，当前仅支持单文书任务。');
+              return;
+            }
+            activeResultDocumentId.value = task.id;
             activeAnnotateDocumentId.value = null;
             activeArbitrateDocumentId.value = null;
             resultViewMode.value = 'final';
-            await Promise.all([loadFinalAnnotations(d.id), loadTaskLabels(d.id)]);
-            applyResultLocalLayout(d.id, 'final');
-            go('result');
-            return;
-          }
-          if (isUserAnnotator(d, uid)) {
-            activeAnnotateDocumentId.value = d.id;
-            await Promise.all([loadAnnotations(d.id), loadCutComparison(d.id), loadTaskLabels(d.id)]);
-
-            // 恢复标注草稿
-            const cache = localStorage.getItem('annotate_draft_' + d.id + '_' + uid);
-            if (cache) {
-              try {
-                const draft = JSON.parse(cache);
-                if (draft.propositions && draft.propositions.length) {
-                  propositions.splice(0, propositions.length, ...draft.propositions);
-                  relations.splice(0, relations.length, ...draft.relations);
-                  notify('已恢复上次未提交的标注进度。');
-                }
-              } catch (e) { }
+            try {
+              await Promise.all([loadFinalAnnotations(task.id), loadTaskLabels(task.id)]);
+              applyResultLocalLayout(task.id, 'final');
+              go('result');
+            } catch (e) {
+              notify('加载裁定结果失败：' + (e && e.message ? e.message : '未知错误'));
             }
-
-            go('annotate');
             return;
           }
 
-          if (isUserAdjudicator(d, uid)) {
-            if (!d.annotationSubmitted && !d.adjudicated) {
-              notify('任务尚未进入裁定阶段，需等待所有标注者提交标注。');
-              return;
-            }
-            activeArbitrateDocumentId.value = d.id;
-            await Promise.all([loadReview(d.id), loadTaskLabels(d.id)]);
-
-            // 重置为默认空状态，然后尝试读取缓存
-            resetAdjudicationDecisions();
-            globalRelabelData.value = null;
-
-            // 恢复裁定草稿
-            const cache = localStorage.getItem('adjudicate_draft_' + d.id);
-            if (cache) {
-              try {
-                const draft = JSON.parse(cache);
-                if (draft.decisions) Object.assign(adjudicationDecisions, draft.decisions);
-                if (draft.globalRelabelData) globalRelabelData.value = draft.globalRelabelData;
-                if (Object.keys(adjudicationDecisions).length > 0 || globalRelabelData.value) {
-                  notify('已恢复上次未完成的裁定进度。');
-                }
-              } catch (e) { }
-            }
-
-            go('arbitrate');
+          activeWorkbench.taskId = task.id;
+          activeWorkbench.documentId = taskDocument.documentId;
+          activeWorkbench.documentTitle = taskDocument.title || task.name || '';
+          activeWorkbench.reasonStart = taskDocument.reasonStart === undefined ? null : taskDocument.reasonStart;
+          activeWorkbench.reasonEnd = taskDocument.reasonEnd === undefined ? null : taskDocument.reasonEnd;
+          activeWorkbench.docVersion = taskDocument.docVersion === undefined ? null : taskDocument.docVersion;
+          activeWorkbench.guidelineVersionId = task.guidelineVersionId || null;
+          activeWorkbench.readonly = false;
+          activeWorkbench.sourceText = '';
+          try {
+            const detail = await api.getDocument(taskDocument.documentId);
+            activeWorkbench.sourceText = (detail && detail.sourceText) || '';
+          } catch (e) {
+            notify('加载文书原文失败：' + (e && e.message ? e.message : '未知错误'));
           }
+          go(view);
+        }
+
+        /** 工作台提交成功后的统一回调（刷新任务列表，后续由服务端状态驱动入口） */
+        async function onWorkbenchSubmitted() {
+          await loadTasks();
         }
 
         const isResultView = computed(() => currentView.value === 'result');
@@ -5686,15 +5353,11 @@
           }
         }
 
-        // 拉取比对数据 —— GET /tasks/:id/review
+        // P2 T8/T9/T14：旧 `GET /tasks/:id/review`（双人切割比对）调用已清零；
+        // 并排数据统一用 workspace 的 `columns`，由 views/PropositionAdjudicate.js 消费。
         const reviewData = reactive({ versions: [], sourceText: '' });
-        async function loadReview(taskId) {
-          try {
-            const data = await api.getReview(taskId);
-            reviewData.versions = (data && data.versions) || [];
-            reviewData.sourceText = (data && data.sourceText) || '';
-            if (data && data.cutComparison) Object.assign(cutComparison, data.cutComparison);
-          } catch (e) { /* 静默失败 */ }
+        async function loadReview() {
+          /* 已下线：不再请求旧 /review */
         }
 
         function normalizeDiffText(t) {
@@ -6480,31 +6143,13 @@
           notify('已建立关系。');
           nextTick(renderGraph);
         }
-        // 删除标签 —— DELETE /labels/:code
-        async function removeLabel(group, code) {
-          const arr = group === 'primary' ? primaryLabels : secondaryLabels;
-          if (arr.value.length <= 1) { notify('至少保留一个标签。'); return; }
-          try {
-            await api.deleteLabel(code);
-            const i = arr.value.findIndex(l => l.code === code);
-            if (i > -1) arr.value.splice(i, 1);
-            propositions.forEach(p => { if (p.label === code) p.label = ''; });
-            nextTick(renderGraph);
-          } catch (e) { notify('删除失败：' + e.message); }
+        // P2 T8/T14：标签写入口（POST /labels、DELETE /labels/:code，P2 写批 410
+        // GONE_LABELS_MANAGED_BY_GUIDE）已清零；要素类型由指南维护，标注页只读展示 v1.2 已发布类型。
+        async function removeLabel() {
+          notify('标签维护已迁移到指南管理：标注页仅只读展示 v1.2 已发布要素类型。');
         }
-        // 新增标签 —— POST /labels
-        async function addLabel(group, code) {
-          const catalog = group === 'primary' ? primaryLabelCatalog.value : secondaryLabelCatalog.value;
-          const target = group === 'primary' ? primaryLabels : secondaryLabels;
-          const label = catalog.find(l => l.code === code);
-          if (!label) return;
-          if (target.value.some(l => l.code === code)) return;
-          try {
-            await api.addLabel({ code, name: label.name, parentCode: label.parentCode || null, level: group });
-            target.value.push(label);
-            notify('已启用标签 ' + code + '。');
-            nextTick(renderGraph);
-          } catch (e) { notify('启用失败：' + e.message); }
+        async function addLabel() {
+          notify('标签维护已迁移到指南管理：标注页仅只读展示 v1.2 已发布要素类型。');
         }
 
         /* ========== 论证图（保持原有渲染逻辑不变） ========== */
@@ -6894,102 +6539,20 @@
 
         /* ========== 提交标注 ========== */
         // 保存 + 提交 —— PUT /tasks/:id/annotations + POST /tasks/:id/annotations/submit
+        // P2 T8/T14：旧标注提交（PUT /tasks/:id/annotations、POST /tasks/:id/annotations/submit，
+        // P2 写批 410 GONE_USE_VERSIONED_ANNOTATION_API）已清零；
+        // 新流程由 views/PropositionAnnotate.js（proposition-versions/current + finalize）与
+        // views/RelationAnnotate.js（relation-versions/current + submit）承担。
         async function submitAnnotation() {
-          if (isReadonlyView.value) { notify('已裁定任务不可提交标注。'); return; }
-          const uid = currentUserId.value;
-          const targets = uploadedDocuments.filter(d =>
-            isUserAnnotator(d, uid) &&
-            (!activeAnnotateDocumentId.value || d.id === activeAnnotateDocumentId.value)
-          );
-          if (!targets.length) { notify('没有可提交的标注任务。'); return; }
-          if (!propositions.length) { notify('请先标注至少一个命题。'); return; }
-
-          // 标签完整性校验：一级、二级标签都必须有值
-          const incomplete = orderedProps.value.filter(p => !p.primaryLabel || !p.label);
-          if (incomplete.length) {
-            const first = incomplete[0];
-            const firstIndex = orderedProps.value.findIndex(x => x.id === first.id) + 1;
-            selectedNodeIds.value = [first.id];
-            nextTick(renderGraph);
-            notify(
-              '存在 ' + incomplete.length + ' 个命题未选择标签（首个为 p' + firstIndex + '），请补全后再提交。'
-            );
-            return;
-          }
-
-          try {
-            const payload = {
-              propositions: orderedProps.value.map((p, i) => ({
-                id: 'p' + (i + 1),
-                text: p.text,
-                label: p.label || null,
-                primaryLabel: p.primaryLabel || null,
-                start: p.start, end: p.end,
-                x: p.x, y: p.y
-              })),
-              relations: relations.map(r => ({ id: 'R' + r.id, type: r.type, endpoints: relationEndpoints(r) }))
-            };
-            let anyAll = false;
-            for (const d of targets) {
-              await api.saveAnnotations(d.id, payload);
-              const res = await api.submitAnnotations(d.id);
-              if (res && res.allSubmitted) {
-                d.annotationSubmitted = true;
-                anyAll = true;
-              }
-            }
-            notify(anyAll
-              ? '全部标注者已提交，任务进入裁定阶段。'
-              : '标注已提交，等待其他标注者提交。');
-            localStorage.removeItem('annotate_draft_' + activeAnnotateDocumentId.value + '_' + uid);
-            go('my-tasks');
-          } catch (e) { notify('提交失败：' + e.message); }
+          notify('标注提交已升级：请在“我的任务”中进入命题标注/关系标注工作台完成定版与提交。');
         }
 
         // 保存裁定 —— POST /tasks/:id/adjudicate
+        // P2 T9/T14：旧两阶段裁定提交（POST /tasks/:id/adjudicate，P2 写批 410
+        // GONE_USE_PHASED_ADJUDICATION）已清零；命题裁定改由 views/PropositionAdjudicate.js
+        // 走 proposition-adjudication/{workspace,draft,submit,reopen-personal-finalization}。
         async function finishReview() {
-          const uid = currentUserId.value;
-          const targets = uploadedDocuments.filter(d =>
-            isUserAdjudicator(d, uid) &&
-            (!activeArbitrateDocumentId.value || d.id === activeArbitrateDocumentId.value)
-          );
-          if (!targets.length) { notify('没有可裁定的任务。'); return; }
-
-          const unresolved = unresolvedAdjudications.value;
-          if (unresolved.length) {
-            notify('还有 ' + unresolved.length + ' 项差异未裁定，请逐项选择后再提交。');
-            return;
-          }
-
-          const decisions = adjudicationItems.value.map(item => {
-            const d = adjudicationDecisions[item.key];
-            return {
-              key: item.key,
-              kind: item.kind,
-              title: item.title,
-              text: item.text,
-              mode: d.mode,
-              versionIndex: d.mode === 'version' ? d.versionIndex : null,
-              annotatorName: d.mode === 'version'
-                ? ((reviewData.versions[d.versionIndex] && reviewData.versions[d.versionIndex].annotatorName) || null)
-                : null,
-              value: null,
-              localAnnotations: null
-            };
-          });
-
-          try {
-            for (const d of targets) {
-              await api.adjudicate(d.id, {
-                decisions,
-                finalAnnotations: globalRelabelData.value
-              });
-              d.adjudicated = true;
-            }
-            notify('裁定结果已保存。');
-            localStorage.removeItem('adjudicate_draft_' + activeArbitrateDocumentId.value);
-            go('my-tasks');
-          } catch (e) { notify('保存失败：' + e.message); }
+          notify('裁定提交已升级：请在“我的任务”中进入命题裁定工作台完成保存与提交。');
         }
         /* ========== 导出 ========== */
         const exportFormat = ref('JSON');
@@ -7153,31 +6716,7 @@
             return;
           }
 
-          // 4. 恢复需要重新拉数据的视图
-          if (view === 'annotate') {
-            const docId = activeAnnotateDocumentId.value;
-            const d = docId ? uploadedDocuments.find(x => x.id === docId) : null;
-            if (d && isUserAnnotator(d, currentUserId.value)) {
-              await loadAnnotations(docId, true);
-              await loadCutComparison(docId);
-              await loadTaskLabels(docId);
-              currentView.value = 'annotate';
-              nextTick(renderGraph);
-              return;
-            }
-          }
-
-          if (view === 'arbitrate') {
-            const docId = activeArbitrateDocumentId.value;
-            const d = docId ? uploadedDocuments.find(x => x.id === docId) : null;
-            if (d && isUserAdjudicator(d, currentUserId.value)) {
-              await loadReview(docId);
-              await loadTaskLabels(docId);
-              currentView.value = 'arbitrate';
-              return;
-            }
-          }
-
+          // 4. 恢复需要重新拉数据的视图（旧 annotate / arbitrate 分支已随 P2 T8/T9/T14 退场）
           if (view === 'result') {
             const docId = activeResultDocumentId.value;
             const d = docId ? uploadedDocuments.find(x => x.id === docId) : null;
@@ -7264,7 +6803,8 @@
           adjudicationDecisions, adjudicationItems, unresolvedAdjudications, globalRelabelData,
           reannotateItemKey, openReannotate, saveReannotate, cancelReannotate,
           setDecisionVersion, setDecisionMode, isDecisionComplete,
-          myTasks, myTaskRoleFor, myTaskStatusFor, myTaskEnterLabel, openMyTask,
+          myTasks, myTaskRoleFor, myTaskStatusFor, myTaskEnterLabel,
+          activeWorkbench, openTaskDocument, onWorkbenchSubmitted, myDocumentRoles, loadTasks, loadAllData,
           isUserAnnotator, isUserAdjudicator,
           activeAnnotateDocumentId, activeArbitrateDocumentId, activeResultDocumentId,
           activeResultDocument, activeAnnotateDocument, activeArbitrateDocument,
@@ -7293,7 +6833,19 @@
           primaryLabels, secondaryLabels, annotators, adjudicatorOptions, uploadedDocuments
         };
       }
-    }).mount('#app');
+    });
+
+    /* =========================================================================
+     * P2 新视图 / 组件注册（kebab-case 标签名；组件内部再注册其子组件）
+     * ========================================================================= */
+    app.component('create-task', CreateTask);
+    app.component('task-manage', TaskManage);
+    app.component('my-tasks', MyTasks);
+    app.component('proposition-annotate', PropositionAnnotate);
+    app.component('relation-annotate', RelationAnnotate);
+    app.component('proposition-adjudicate', PropositionAdjudicate);
+
+    app.mount('#app');
   </script>
 </body>
 
