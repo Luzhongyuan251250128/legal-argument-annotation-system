@@ -48,6 +48,10 @@ def clean_sql(st):
         ("'P0-05 方案①：REJECTED=业务规则阻断'", "'REJECTED=业务规则阻断'"),
         ("幂等记录（A-13；成功与业务同事务写入，失败/阻断整体回滚不留记录；长度 32/128/64 冻结", "幂等记录（成功与业务同事务写入，失败/阻断整体回滚不留记录；长度 32/128/64"),
         ("示例见 §5.2", "示例：S|p1|p2（关系键格式见第 6.4 节 I-6）"),
+        # P4/T9 回写（D-04）：idempotency_records.request_hash 注释由“operatorId + route + body”
+        # 统一为伪代码 6-1 的 requestHash 口径，与 SRS/用例/实现一致。
+        ("COMMENT 'sha256(canonical(server-derived operatorId + route + body))'",
+         "COMMENT 'sha256(canonicalStringify({operatorId, taskId, documentId, cmd}))，以伪代码 6-1 为准（requestHash）'"),
     ]
     for a, b in repl:
         st = st.replace(a, b)

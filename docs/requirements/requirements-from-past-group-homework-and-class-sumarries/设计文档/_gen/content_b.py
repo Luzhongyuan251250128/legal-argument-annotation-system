@@ -68,7 +68,7 @@ def build(d, FIG, ddl_all, code_js, code_ts):
         "**状态变更只有一条路径**：`task.WorkflowPort.apply` 是 `tasks/task_documents` 状态列的唯一写入口；`annotation`/`adjudication` 在业务事务内调用，任务投影在同事务 `rollupStatus` 计算，其他模块无状态 UPDATE 权限。",
         "**外部字符索引契约**：前后端统一 UTF-16 码元闭开区间 `[start,end)`（与 JS 字符串索引天然一致，Node 后端直接可用）；`documents.text_length_utf16` 作为导入校验基准；数据库禁用 `CHAR_LENGTH/SUBSTRING` 计算索引（`adjudication_items` 的理由字数 CHECK 仅用于理由文本长度，并已在 DDL 注释中写明）。",
         "**职责分离与独立性**：`task_document_members` 的 `UNIQUE(task_document_id, user_id)` 从结构上禁止同一人对同一文书既是标注成员又是裁定成员；`adjudicator_slot` 生成列唯一约束保证每份文书恰 1 名裁定人员（多名裁定人属变更需求，`U-R3-01`）；成员改派不得移除/改派拥有 `FROZEN/SUBMITTED` 数据的成员（409 `CONFLICT_OWNER_LOCKED`）。",
-        "**生产/教学隔离**：生产结果表与 P4 `teaching_*` 物理分开；教学复用同一套 DTO 载荷与共享规则，不共享结果表；教学权限按 `teacher/student` 角色 + `class_id` 数据归属在服务端校验（D-11/D-12）。",
+        "**生产/教学隔离（四句口径，与 SRS 3.2.6、用例 00 §六 20 / 07 §2.3 一致）**：**两套角色**——教学仅 `teacher/student` + `class_id` 服务端校验（D-11/D-12），生产四角色不进入教学数据区、学生不访问生产任务与正式数据集；**两套数据**——教学只读写 P4 `teaching_*` 独立物理表，与生产结果表物理分开、零交叉写，教学复用同一套 DTO 载荷与共享规则但不共享结果表；**机器只列差异不判对错**——不产出分数字段，得分/等级由教师复评录入，机器结论与人工结论双轨留存（BR-77/BR-79）；**教学统计导出仅 CSV/PDF，不进生产导出入口**（生产导出入口 `POST /tasks/:taskId/exports` 只出 PNG/JPG/SVG + Excel/JSON，D-15）。",
     ])
     d.h2("5.4　业务规则归属分析（评分项 3）")
     d.p("下面选两条最能体现本项目领域复杂度的业务规则，说明为什么由该对象负责、规则变化时哪里需要改、哪些调用方保持不变；其余规则以简表列出归属。")
@@ -132,7 +132,7 @@ def build(d, FIG, ddl_all, code_js, code_ts):
             ["12", "`unique_proposition_revisions`（annotation）", "BR-82 修订映射：旧唯一命题 → 新唯一命题（或 NULL=删除）", "`from_prop_set_id/to_prop_set_id`、`action ∈ {KEPT, RELABELED, MERGED, REMOVED}`；索引支持按旧命题反查受影响关系"],
             ["13", "`adjudications`（adjudication）", "裁定会话（命题/关系、轮次、草稿/提交）", "`UNIQUE(task_document_id, stage, round_no)`；`status` 4 值；`based_on_version_ids` JSON 指纹；`version` 乐观锁；`legacy_decisions_json` 仅迁移只读"],
             ["14", "`adjudication_items`（adjudication）", "逐条裁定项（动作、理由、载荷、采纳版本）", "`action` 枚举；`AUTO_PASS` 无理由、其余理由去空白≥10 字 CHECK；`value_json` 存 NEW/MERGE/RELABEL/RESOLVE_RELABEL 载荷"],
-            ["15", "`export_snapshots`（kernel/snapshot）", "每唯一关系集一份不可变只读快照", "`UNIQUE(unique_relation_set_id)`；`snapshot_json`、`content_hash`、`diagram_hash`、`frozen_by/at`；仅 INSERT/SELECT"],
+            ["15", "`export_snapshots`（kernel/snapshot）", "每唯一关系集一份不可变只读快照", "`UNIQUE(unique_relation_set_id)`；`snapshot_json`（`diagramHash` 记入 `snapshot_json` 并作 `content_hash` 输入，**不新增 `diagram_hash` 列**）、`content_hash`、`frozen_by`/`frozen_at`；仅 INSERT/SELECT"],
         ],
         widths=[0.6, 3.3, 4.4, 8.7], fs=7.6, caption="表 5-5　主文 15 张核心表（完整 DDL 见附录 B）",
     )
@@ -159,9 +159,9 @@ def build(d, FIG, ddl_all, code_js, code_ts):
             ["`POST /tasks/:taskId/documents/:documentId/relation-adjudication/proposition-revisions`", "`AdjudicationService.revisePropositionSet`", "`action:'REVISE_PROPOSITION_SET'`；仅 `RELATION_ADJUDICATING`；`baseVersion` + `baseRevisionNo` 乐观锁；`changeReason` ≥10 字"],
             ["`PUT /tasks/:taskId/documents/:documentId/relation-adjudication/diagram`", "`AdjudicationService.saveWorkbenchDiagram`", "`action:'SAVE_DRAFT'`；保存草稿布局到 `diagram_layouts(owner_type='ADJUDICATION_DRAFT', owner_id=adjudications.id)`；无草稿行 409 `CONFLICT_DRAFT_NOT_FOUND`"],
             ["`POST /tasks/:taskId/documents/:documentId/relation-adjudication/expert-referrals`", "`ExpertReferralService.createOrBackfill` / `withdraw`", "`action:'SUBMIT'`；`op:'CREATE'|'BACKFILL'|'WITHDRAW'`；未开启专家裁决 409；专家无账号/角色"],
-            ["`GET/PUT /tasks/:taskId/documents/:documentId/proposition-adjudication/workspace`、`…/draft`、`POST …/submit`、`POST …/reopen-personal-finalization`", "`getPropositionWorkspace` / `savePropositionDecisions` / `submitPropositionAdjudication` / `reopenPersonalFinalization`", "UC-11 命题裁定对称接口；`assertCanAdjudicate({stage:'PROPOSITION',…})`；重开个人定版由裁定人/管理员"],
+            ["`GET/PUT /tasks/:taskId/documents/:documentId/proposition-adjudication/workspace`、`…/draft`、`POST …/submit`、`POST …/reopen-personal-finalization`", "`getPropositionWorkspace` / `savePropositionDecisions` / `submitPropositionAdjudication` / `reopenPersonalFinalization`", "UC-11 命题裁定对称接口；`assertCanAdjudicate({stage:'PROPOSITION',…})`；重开个人定版仅由本文书裁定人员发起（非裁定人 403 `FORBIDDEN_NOT_ADJUDICATOR`）"],
             ["`GET/PUT …/proposition-versions/current`、`POST …/finalize`、`GET/PUT …/relation-versions/current`、`POST …/relation-versions/submit`", "`AnnotationService.*` / `submitRelationVersion`", "本文书 `ANNOTATOR` 成员；关系版本提交进入 `PENDING_RELATION_ADJUDICATION` 后一律 409 `CONFLICT_STATE_NOT_RELATION_ADJUDICATING`（迟到版本拒收）"],
-            ["`POST /tasks/:taskId/exports`（`Idempotency-Key` 必填）；`GET /tasks/:taskId/exports`；`GET /exports/:exportId/download`", "`ExportService.export` / `listExports` / `download`", "`assertCanExport`（`users.can_export=1` 或任务创建者）；仅全部文书已裁定且快照存在；下载允许 `canExport` 或任务成员只读并写审计"],
+            ["`POST /tasks/:taskId/exports`（`Idempotency-Key` 必填）；`GET /tasks/:taskId/exports`；`GET /exports/:exportId/download`", "`ExportService.export` / `listExports` / `download`", "`assertCanExport`（`users.can_export=1` 或 `roles` 含 `creator`，账号级）；仅全部文书已裁定且快照存在；**下载要求同一账号级导出资格**（任务成员只读下载不开放；无资格 403 `FORBIDDEN_CANNOT_EXPORT`；成功下载写 `RESULT_VIEW` 审计）"],
             ["`GET /tasks/:taskId/documents/:documentId/result`", "`ResultQueryService.getFinalResult`", "任务成员只读（已裁定/已导出）；写 `audit_logs(RESULT_VIEW)`"],
             ["`POST /guides`、`POST /guides/:versionId/publish`、`PATCH /guides/:versionId/element-types/:typeId`、`POST /guides/:versionId/disable`", "`GuideService.importVersion` / `publish` / `upsertElementType` / `disable`", "`assertGuideAdmin`（仅系统管理员，BR-01）；已发布版本不可改（BR-02）"],
         ],
@@ -293,7 +293,7 @@ def build(d, FIG, ddl_all, code_js, code_ts):
     d.h2("6.8　横切设计：权限、审计、幂等、快照、字符索引与 10% 差异度")
     d.h3("6.8.1　两层权限与职责分离")
     d.bullets([
-        "**第一层（账号级）** `kernel/identity.PermissionService`：读取 `users` 的 `roles` JSON 数组（admin/creator/annotator/adjudicator）、`teaching_role`（teacher/student）与 `users.can_export`，提供 `assertGuideAdmin`（仅 admin 管理指南）、`assertCanCreateTask`/`assertCanManageTask`、`assertCanExport`（`can_export=1` 或任务创建者）、`assertCanAdjudicate(input) → ServiceResult<PermissionGrant>` 等；不直读业务表。",
+        "**第一层（账号级）** `kernel/identity.PermissionService`：读取 `users` 的 `roles` JSON 数组（admin/creator/annotator/adjudicator）、`teaching_role`（teacher/student）与 `users.can_export`，提供 `assertGuideAdmin`（仅 admin 管理指南）、`assertCanCreateTask`/`assertCanManageTask`、`assertCanExport`（账号级：`can_export=1` 或 `roles` 含 `creator`，不按 `tasks.created_by` 逐任务校验）、`assertCanAdjudicate(input) → ServiceResult<PermissionGrant>` 等；不直读业务表。",
         "**第二层（数据级）** `TaskAccessPort`（接口在 `kernel/identity`，由 task 模块实现；`TaskAccessPort.check(userId, taskDocumentId, action)`）：task 是 `task_documents/task_document_members` 的信息专家，返回 `AccessDecision{allowed, reason, conflictRole, docState, docVersion, roundNo}`；`PermissionService.assertCanAdjudicate` 委托它完成“是否该文书成员/角色为 ADJUDICATOR/非标注人员”的判定。",
         "**结构兜底**：`task_document_members UNIQUE(task_document_id, user_id)` 保证同一人对同一文书只有一个成员角色；生成列 `adjudicator_slot` 唯一确保每文书恰 1 名裁定人员；分配与改派冲突一律 403/422/409 显式拒绝（`FORBIDDEN_INDEPENDENCE`、`CONFLICT_OWNER_LOCKED`），废除现状“标注者优先静默跳过/删除版本”；服务端在每个写接口入口与事务内各校验一次，不能只靠前端隐藏入口。",
         "**教学域**：`teacher/student` 角色 + `class_id` 数据归属；学生仅访问本班已发布练习，不得进入生产任务；生产四角色不得进入教学数据区；越权拒绝并记审计（`ACCESS_DENIED/DENIED`）。",
@@ -304,11 +304,11 @@ def build(d, FIG, ddl_all, code_js, code_ts):
     d.bullets([
         "**幂等**：`idempotency_records(id, scope VARCHAR(32), scope_key VARCHAR(128), idem_key VARCHAR(64), request_hash CHAR(64), result_json JSON, created_at)` + `UNIQUE(scope, scope_key, idem_key)`；作用于提交关系裁定、提交命题裁定、提交关系版本、发布指南（可选）、导出、教学发布/提交等写接口；重放返回首次 `result_json` 并标 `replayed:true`；同 key 异 hash 409；失败不写记录；草稿/修订/布局保存用乐观锁而非幂等键。",
         "**乐观锁**：`task_documents.version`（成员/状态变更与工作台 `expectedDocVersion`）、`adjudications.version`（`baseVersion` 草稿与提交）、`relations.version`（清零/重标更新）；先 `SELECT … FOR UPDATE` 再比较版本并自增；失配 409 `CONFLICT_VERSION_STALE`；草稿基于版本集合的指纹失配（`basedOnVersionIds`）→ 409 `CONFLICT_NEW_VERSION_ARRIVED`，草稿保留待刷新后重提。",
-        "**只读快照**：冻结时机固定为 UC-12 提交事务内（保证“ADJUDICATED 必有快照”）；粒度每份文书一份（`UNIQUE(unique_relation_set_id)`）；`SnapshotSource` 由 `AnnotationResultPort.buildFinalSnapshotSource(tx, ctx)` 装配：唯一命题集/唯一关系集、布局与 `diagram_hash`、角色推导、指南版本、`contentHash`；装配时通过 `DiagramLayoutRepo.upsert(tx, {ownerType:'UNIQUE_RELATION_SET', ownerId:uniqueRelationSetId, …})` 写入终态布局（草稿布局 `ADJUDICATION_DRAFT` 仅用于工作台）；`ExportService.export` 仅读快照聚合 `manifest_json.snapshot_ids[]`，任务全部文书已裁定/已导出才允许导出（否则 409 `CONFLICT_EXPORT_TASK_NOT_READY`），重复导出复用快照仅新增记录；`/exports` 静态目录下线改受控下载（认证 + `can_export`/成员只读 + 审计）。",
+        "**只读快照**：冻结时机固定为 UC-12 提交事务内（保证“ADJUDICATED 必有快照”）；粒度每份文书一份（`UNIQUE(unique_relation_set_id)`）；`SnapshotSource` 由 `AnnotationResultPort.buildFinalSnapshotSource(tx, ctx)` 装配：唯一命题集/唯一关系集、布局与 `diagram_hash`、角色推导、指南版本、`contentHash`；装配时通过 `DiagramLayoutRepo.upsert(tx, {ownerType:'UNIQUE_RELATION_SET', ownerId:uniqueRelationSetId, …})` 写入终态布局（草稿布局 `ADJUDICATION_DRAFT` 仅用于工作台）；`ExportService.export` 仅读快照聚合 `manifest_json.snapshot_ids[]`，任务全部文书已裁定/已导出才允许导出（否则 409 `CONFLICT_EXPORT_TASK_NOT_READY`），重复导出复用快照仅新增记录；`/exports` 静态目录下线改受控下载（认证 + 账号级导出资格 `can_export=1` 或 `roles` 含 `creator` + 审计；任务成员只读下载不开放，无资格 403 `FORBIDDEN_CANNOT_EXPORT`）。",
     ])
     d.h3("6.8.4　字符索引与 10% 颗粒度差异度（实现口径）")
     d.p("**字符索引**：统一 UTF-16 码元、闭开区间 `[start,end)`；前端 JS `slice/substring` 与后端 Node.js 字符串索引天然一致，`documents.text_length_utf16` 在导入时由 `/documents/parse` 返回并在 `extract-reason` 校验；禁止在 SQL 中用 `CHAR_LENGTH/SUBSTRING` 计算或校验索引（`adjudication_items` 的理由字数 CHECK 仅统计理由文本长度并已注释说明，不用于索引）。")
-    d.p("**10% 颗粒度差异度**：实现在共享纯函数 `server/domain/granularity/index.ts`（无 I/O、可配置参数标 TBD-02）；主输入为 UC-11 命题裁定工作台（比较各个人命题版本的边界与标签，此时数据齐全）；UC-12 关系裁定工作台可选计算关系结构子指标（类型/方向/元数/嵌套）；结果只作提示（`WorkspaceWarning` / `granularityHint`），**不预选、不阻断、不进 `RelationValidator`/`DiagramConsistencyChecker`、不影响排序**，与 BR-44/BR-77“系统不自动判对错”一致。")
+    d.p("**10% 颗粒度差异度**：实现在共享纯函数 `server/domain/granularity/index.js`（CommonJS + JSDoc 类型注释；无 I/O、可配置参数标 TBD-02；下方代码 6-2 为对应的 TypeScript 类型声明）；主输入为 UC-11 命题裁定工作台（比较各个人命题版本的边界与标签，此时数据齐全）；UC-12 关系裁定工作台可选计算关系结构子指标（类型/方向/元数/嵌套）；结果只作提示（`WorkspaceWarning` / `granularityHint`），**不预选、不阻断、不进 `RelationValidator`/`DiagramConsistencyChecker`、不影响排序**，与 BR-44/BR-77“系统不自动判对错”一致；`blocking` 恒 `false`、`hintCode` 仅 `HINT_GRANULARITY_DIVERGENCE`/`null`，教学（F6）复用同一实现。")
     d.code(code_ts, size=7.0, caption="代码 6-2　10% 颗粒度差异度接口定稿（TypeScript 类型声明）")
     d.p("默认权重 `boundary:0.4, label:0.3, relationStructure:0.3`；关系子权重 `type:0.4, direction:0.3, arity:0.15, nesting:0.15`；阈值 `thresholdPercent=10`、`thetaMatch=0.5`、`algorithmVersion='g1'`。权重归一化：命题阶段 `B/L` 有效权重 `w_b/(w_b+w_l)`、`w_l/(w_b+w_l)`（`R=0`），满量程仍 100；关系阶段 `B=L=0`，`w_r'=1`，子权重归一；`weights` 记录实际有效权重、`sourceWeights` 记录配置原值。边界按 `start_index` 排序做保序对齐 DP（`IoU ≥ thetaMatch` 匹配，成本 `1−IoU`）；标签匹配主/次类型全同 0、仅主同 0.5、其余 1；`exceeded = D% > thresholdPercent` 时给出 `hintCode='HINT_GRANULARITY_DIVERGENCE'`。")
     d.h2("6.9　旧接口与历史数据迁移")
@@ -316,10 +316,10 @@ def build(d, FIG, ddl_all, code_js, code_ts):
         ["旧文件 / 旧表（证据）", "目标处置", "迁移与兼容要点"],
         [
             ["`routes/adjudications.js`（`:10-141`）", "废弃 `POST /tasks/:id/adjudicate`；P2 起 410 `GONE_USE_PHASED_ADJUDICATION`（`data.replacementEndpoints` 列新路径），P3 删除路由与 `utils/finalVersion.js`", "无适配器（旧 `:id` 是任务=文书，D2/D3 无法无损映射）；旧 `decisions_json` 存 `adjudications.legacy_decisions_json` 只读；旧 `final` 版本内容迁 `unique_*`+`export_snapshots`（`legacy:true`）"],
-            ["`routes/annotations.js`（`:29,99,177,265,331`）", "拆分改造为 `/proposition-versions/current`（+`/finalize`）、`/relation-versions/current`（+`/submit`）、`…/result`、`…/review`；旧路径 P2 起 410", "路径改 `(taskId, documentId)`；提交拆为命题定版（FROZEN）与关系提交（SUBMITTED）；补成员/独立性校验"],
+            ["`routes/annotations.js`（`:29,99,177,265,331`）", "拆分改造为 `/proposition-versions/current`（+`/finalize`）、`/relation-versions/current`（+`/submit`）、`…/result`、`…/review`；旧路径 410 分两批：**写路径**（`PUT …/annotations`、`POST …/annotations/submit`）P2 批 `GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码），**读路径**（`GET /tasks/:id/annotations`、`/final`、`/review`）顺延为 **P3 读路径批**（同码，P1–P2 旧页/结果页仍依赖）", "路径改 `(taskId, documentId)`；提交拆为命题定版（FROZEN）与关系提交（SUBMITTED）；补成员/独立性校验"],
             ["`routes/tasks.js`（`:119,134,162,185,366,389,474,563,650,756`）", "任务容器 CRUD；文书级成员 `/tasks/:taskId/documents/:documentId/members`（替换式、硬删除+审计）；`POST /tasks` 不收 `sourceText`（先入池）；旧任务级分配 P2 起 410 `GONE_TASK_LEVEL_ASSIGNMENT`", "`/reset` 仅 DRAFT/PENDING_ANNOTATION 且无 FROZEN/SUBMITTED/裁定/导出数据，不物理删结果表；非创建者改派 403；兼任 409/422"],
             ["`routes/labels.js`（`:9,35,50`）", "GET 只读过渡（读 v1.2 类型）；POST/DELETE 下线 410 `GONE_LABELS_MANAGED_BY_GUIDE`", "旧 `labels` 10 行（`schema.sql:259-269`）→ v1.2 `guideline_element_types` 种子（补 IS/Non `annotation_enabled=0`）；表更名 `labels_legacy` 只读一阶段"],
-            ["`routes/exports.js`（`:559-717`）+ `app.js:32` 静态目录", "`POST /exports` 废弃 410 `GONE_USE_TASK_EXPORT_API`；移除静态 `/exports`；改 `POST/GET /tasks/:taskId/exports` 与 `GET /exports/:exportId/download`", "同名覆盖写→路径含 `exportId` 不覆盖；旧 `exports` 回填 `snapshot_id`、`guideline_version_id`、`manifest_json`（单文书形式）；`download_url` 重写"],
+            ["`routes/exports.js`（`:559-717`）+ `app.js:32` 静态目录", "`POST /exports` 废弃 410 `GONE_USE_TASK_EXPORT_API`（**P3 导出批**，与 `POST/GET /tasks/:taskId/exports` 同批启用）；移除静态 `/exports`；改 `POST/GET /tasks/:taskId/exports` 与 `GET /exports/:exportId/download`", "同名覆盖写→路径含 `exportId` 不覆盖；旧 `exports` 回填 `snapshot_id`、`guideline_version_id`、`manifest_json`（单文书形式）；`download_url` 重写"],
             ["旧 12 张表迁移（摘要）", "`users` 保留加 `can_export`；`tasks` 1:1:1 拆 `documents`+`tasks`+`task_documents`；`task_assignees/task_adjudicators` 合并入 `task_document_members`；`labels`→指南类型种子；`annotation_versions` 拆命题版/关系版；旧 `final` 生成唯一命题/关系集与快照；`adjudications` 迁阶段化+`adjudication_items`（无理由旧决策只读存档，不伪造）；`exports` 回填快照；`teaching_practices` 暂更名 legacy；`audit_logs` 扩列", "无法解析的旧关系（端点不足/成环）置 `PENDING_RELABEL`（`status_reason='LEGACY_MIGRATION'`）或归档 `relations_legacy`；迁移脚本输出对账报告：旧行数/实体数/哈希/版本；旧 `final` 任务不可续裁/重开，需修改只能新建任务（Q-04/BR-68）"],
         ],
         widths=[3.6, 6.7, 6.7], fs=7.8, caption="表 6-7　旧接口与数据迁移",
@@ -421,7 +421,7 @@ def build(d, FIG, ddl_all, code_js, code_ts):
     d.h2("7.5　交付前检查红线")
     d.bullets([
         "**同名四处一致**：方法名/参数/返回类型/错误码在职责表（表 5-3）、接口注册表（表 6-2～6-4）、顺序图（图 7-1）与验证场景（表 7-1）逐字一致；表名/列名/枚举以附录 B DDL 为唯一来源（无旧表名/旧列名残留）。",
-        "**需求联动状态**：第 1.4 节与附录 C 为设计阶段对用例 v1.0 / SRS v1.1 的联动修订登记；需求源文件回写状态为**“C-01～C-04、C-06～C-21、C-23 已回写至用例 v1.1 / SRS v1.2（P1–P3）；C-05、C-22 待下一版同步（P4）”**（逐行台账见仓库 `docs/trace/appendix-c-mapping.md`），避免把未回写项表述为已完成回写。",
+        "**需求联动状态**：第 1.4 节与附录 C 为设计阶段对用例 v1.0 / SRS v1.1 的联动修订登记；需求源文件回写状态为**“C-01～C-23 全部已回写至用例 v1.1 / SRS v1.2（P1–P4；C-05、C-22 于 P4/T9 回写）”**，回写台账 23/23 清零、无“待下一版同步”项（逐行台账见仓库 `docs/trace/appendix-c-mapping.md`）。设计正文已按已裁决口径同步回写：表 6-8 第 60 码 `GONE_USE_VERSIONED_ANNOTATION_API`、表 6-4b `PropositionAdjudicationResultVO`、表 7-1 三处 TC 文案、7.1 S2 的 403 次序、6.2 导出/下载权限（账号级 `can_export=1` 或 `roles` 含 `creator`，成员只读下载不开放）、6.8.3/6.9 读路径 410 批次、6.8.4 `granularity` 模块与差异度口径、6.7 `export_snapshots` 字段（不新增 `diagram_hash` 列）、附录 B `request_hash` 注释（以伪代码 6-1 为准）、表 6-1 重开个人定版授权角色（仅本文书裁定人员，非裁定人 403 `FORBIDDEN_NOT_ADJUDICATOR`，与 RID-F3-17、用例 05 D-11、`assertCanAdjudicate` 一致）。",
         "**可运行与可重建**：附录 B 为按外键依赖拓扑排序的单段 DDL（28 张表），在 MySQL 8.4.9 实跑建表与 22 条正向夹具 / 16 项约束边界测试全部通过（目标 MySQL 8.0.16+，CHECK/生成列/复合外键向下兼容）；迁移脚本有对账报告；P1–P4 每阶段有可演示验收标志。",
         "**底线红线**：文档与代码中无任何提示词注入/评分指令文字；不编造未核实的证据；不把现状代码缺陷当作目标设计；术语与状态词表与需求基线一致（除已登记的联动修订）。",
     ])
@@ -499,7 +499,7 @@ def build(d, FIG, ddl_all, code_js, code_ts):
         "**快照与幂等**：`export_snapshots` 的 `UNIQUE(unique_relation_set_id)` 保证每生效唯一关系集一份不可变快照；`idempotency_records` 的 `UNIQUE(scope, scope_key, idem_key)` 承载重放；`audit_logs` 仅追加（应用账号无 UPDATE/DELETE 权限）。",
     ])
     d.h1("附录 C　对需求基线的联动修订清单（设计阶段登记）")
-    d.p("以下修订已在本文档登记为设计阶段对用例 v1.0 / SRS v1.1 的联动修订；需求源文件回写状态：**C-01～C-04、C-06～C-21、C-23 已回写至用例 v1.1 / SRS v1.2（P1–P3）；C-05、C-22 待下一版同步（P4）**，未回写项以本清单与正文为准（逐行回写台账见仓库 `docs/trace/appendix-c-mapping.md`）。依据列只引用本文档章节/ADR 或需求编号，不引用内部讨论编号。")
+    d.p("以下修订已在本文档登记为设计阶段对用例 v1.0 / SRS v1.1 的联动修订；需求源文件回写状态：**C-01～C-23 全部已回写至用例 v1.1 / SRS v1.2（P1–P4；C-05、C-22 于 P4/T9 回写）**，回写台账 23/23 清零（逐行回写台账见仓库 `docs/trace/appendix-c-mapping.md`）。依据列只引用本文档章节/ADR 或需求编号，不引用内部讨论编号；“涉及需求基线位置”列的行号取设计阶段基线（用例 v1.0 / SRS v1.1），回写后的现行行号以 `<用例>`/`<需求>` 源文件与回写台账为准。")
     d.table(
         ["编号", "旧位置（路径:行 / UC/BR/RID）", "旧口径要点", "新口径", "依据"],
         [

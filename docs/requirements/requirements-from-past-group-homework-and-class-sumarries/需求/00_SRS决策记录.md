@@ -75,8 +75,8 @@
 
 ## 四、仍需甲方/老师确认
 
-1. 指南版本号：文件名 v1.2、内页 v1.1，暂以内页 v1.1 为准。
-2. 10% 颗粒度差异度的计算口径与判定主体。
+1. 指南版本号：文件名 v1.2、内页 v1.1，暂以内页 v1.1 为准。→ **已结项**：已裁决统一 v1.2（U-01/Q-A1，见 §六 指南版本行、§七）。
+2. 10% 颗粒度差异度的计算口径与判定主体。→ **已结项**：已裁决按设计实现（只提示不阻断、不预选，参数可配置；TBD-02 保留为参数依据，U-02/Q-A2，见 §八）。
 3. 教学数据回流正式数据集：本期不提供入口，列 TBD。
 4. 审计日志保留期、数据备份策略。
 5. 200 并发会话的测试依据与目标机器配置。
@@ -122,3 +122,27 @@
 | P3 收尾补记（第 8 版 spec，本轮） | **A.1 第 7 条测试落地口径**按 qa P3 实况更新：26 条 P3 TC 全部落地并实跑通过（`test:e2e` 42 pass / 0 skip、`test:integration` 44 pass、`test:contract` 51 pass），`tests/GAPS.md` GAP-009/014/015/024/025 已 CLOSED，教学 F6 与手测属 P4（未落地）；同步 `make_srs.py` 修订记录 v1.2 行 | `_src/04` A.1 第 7 条；`_build/make_srs.py` 修订记录行 |
 | 重建与核对 | `python _build/make_srs.py` → `法律论证标注与教学支持系统_软件需求规格说明书_v1.2.docx`（Word 统计 49 页 / 25404 字；版本号、文档编号、页眉与文件名一致）；编号集合不变（100 RID） | `需求/` 目录重建件 |
 | 未在本批处理 | 10% 差异度（D-10 改口径）、教学边界与教学导出隔离、Q-07/D-11 条目、附录 C 回写映射清零（C-05、C-22）与终版重建、用户手册/部署/证据索引属 **P4（T9/T11）**；`docs/specs/backend-modules.md` §2.2(c)（GAP-020）与 §3.2（GAP-018）文案由 team-lead 另行处理 | 见 `docs/plans/docs-acceptance.md` T9/T11 |
+
+## 八、P4 回写记录（v1.2 累积，2026-12-31）
+
+> 依据：`docs/trace/appendix-c-mapping.md`（C-05、C-22 清零 → 23/23）、U-02/Q-A2、U-08/Q-A7、U-09、设计附录 C-05/C-22 与 D-12/D-14/D-15、BE-Q1(g)、`docs/decisions/decided-baseline.md` §3/§5。真源为 `_src/01～05`，docx 由 `_build/make_srs.py` 生成（不手改）。
+
+| 修订项 | 结果 | 落点 |
+|---|---|---|
+| 教学与生产隔离（C-22） | **两套角色**（教学 `teacher`/`student` + `class_id` 服务端校验，生产四角色不进教学数据区）、**两套数据**（只读写 `teaching_*` 独立物理表，P4 落地，与生产结果表零交叉写）、**机器只列差异不判对错**（不产出分数字段，教师复评录入、双轨留存）、**教学导出 CSV/PDF 不进生产导出入口**（生产导出只出 PNG/JPG/SVG + Excel/JSON，D-15）；班级管理外部提供、只读引用 | `_src/01` 1.2.3（边界说明）与 2.6（新增 3 行）；`_src/03` 3.2.6.1 隔离四句 + RID-F6-01/F6-11/F6-14 补写 |
+| 10% 差异度（C-05，D-10 改口径） | 改为“**已实现**：纯函数 `server/domain/granularity`，只提示不阻断、不预选（`blocking` 恒 `false`）；默认权重 0.4/0.3/0.3（子权重 0.4/0.3/0.15/0.15）、阈值 10、θ=0.5、`algorithmVersion='g1'`，可配置”；**TBD-02 保留**为参数依据；A.4 不建 RID 条目同口径；教学侧 RID-F6-11 同步 | `_src/04` C.2 D-10、A.4“颗粒度对齐 10%”、C.4 TBD-02；`_src/03` RID-F6-11 |
+| 悬空引用闭合（G-13/Q-A7） | SRS C.1 新增 **Q-07**（待重标/待裁细则，6 条→7 条）；用例侧新增 `<用例>/05` §8.2 **D-11**（重开授权角色）与 §8.1 Q-07，BR-31/BR-39⑥ 引用闭合（SRS 的 D 编号空间与用例不同，不新增 SRS D 条目；RID-F3-17 已写“裁定人员”） | `_src/04` C.1 Q-07；`<用例>/05`、`<用例>/02` |
+| 旧教学接口定 404 | `GET/POST /teaching/practice` 定为 404（不套用 4 个 `GONE_*`、不加 410 批次；`LEGACY_410_BATCHES` 不含 `teaching`） | `<用例>/03`“教学接口注记（P4）”（SRS 侧按 3.2.6 与 I-CLASS-01 承接，不新增接口表行） |
+| 追溯与测试落地 | A.1 第 7 条补“截至 2026-12-31 P4 教学实现与相应 TC 仍待交付”，不宣称教学已实现/TC 已通过；编号集合不变（100 RID） | `_src/04` A.1 第 7 条；`_build/make_srs.py` 修订记录行 |
+| 重建与核对 | `python _build/make_srs.py` → `法律论证标注与教学支持系统_软件需求规格说明书_v1.2.docx`（版本号/文档编号/页眉与文件名一致；页数以 Word 统计为准，见交付说明） | `需求/` 目录重建件 |
+| 未在本批处理 | 教学实现、`teaching_*` DDL、教学端点与教学 TC（属 P4 实现/qa 交付，本批只按冻结口径回写文档并标“待交付/待验证”）；`docs/specs/backend-modules.md` §2.2(c)/§3.2 文案仍由 team-lead 处理 | 见 `docs/plans/docs-acceptance.md` T9/T11 与 `docs/evidence-index.md` |
+
+### 8.1　P4 收尾补记（2027-01-01，按 qa P4 最终复核实值）
+
+> 依据：`tests/acceptance/evidence-P4.md`、`tests/GAPS.md` §5（GAP-027/028/029 修复后最终复核）、`tests/acceptance/manual-checklist.md`、`docs/specs/backend-modules.md` §2.2(g)/§10。版本号不变（SRS **v1.2**），docx 由 `_build/make_srs.py` 重建、不手改。
+
+| 修订项 | 结果 | 落点 |
+|---|---|---|
+| A.1 第 7 条测试落地口径（P4 收尾） | 教学 F6 的 TC（`TC-UC16/17/18-xx` 共 14 条）**已落地并复核全绿**——`tests/e2e/teaching` 15 个文件 46 项、0 skip（含 `teaching-boundary` 旧 `/teaching/practice` 404 与教学/生产隔离闭环）；P4 最终门禁：`test:e2e` **88/88（0 skip）**、`test:db` 48、`test:unit` 150、`test:integration` 44、`test:contract` 53、`test:frontend` 6、`frontend test` 174 pass/2 todo、`frontend run check` 59 文件 0 失败、`frontend run build` exit 0；`tests/GAPS.md` **GAP-001～029 全部 CLOSED**；**浏览器真机手测仍未执行（待补）**、2 个 `test.todo` 不计通过、CI 远端未触发 | `_src/04` A.1 第 7 条；`_build/make_srs.py` v1.2 修订行补记；重建 SRS v1.2 docx |
+| 上表“未在本批处理”项已收口 | 教学实现/教学 TC 已交付并复核（`server/modules/teaching` **14 个** `/teaching/*` 端点、`database/teaching_schema.sql` 15 张 `teaching_*` 表、`tests/e2e/teaching` 15 文件 46 项）；`docs/specs/backend-modules.md` §2.2(c)/§3.2 文案已由 backend owner 回写（`parsed.versionNo` 必填、`CONFLICT_STATE_NOT_RELATION_ADJUDICATING`，2027-01-01 核对 `CONFLICT_STATE_NOT_RELATION_ANNOTATING` 0 命中） | `docs/evidence-index.md` §八；`docs/specs/backend-modules.md` §2.2(c)/§3.2 |
+| 编号集合与口径 | 不变：**100 RID / 85 BR（BR-85/86 空号）/ 18 UC**；教学/生产隔离四句与 10% 差异度“已实现”口径未改；E-08（重开个人定版授权角色）按 lead 裁决为“仅本文书裁定人员”，与 RID-F3-17 一致（设计表 6-1 已回写） | 全文；`docs/trace/appendix-c-mapping.md` §3.4 E-08 |
