@@ -48,7 +48,7 @@
 - **未运行/未覆盖（如实记录，不计通过）**：`test:integration`、`test:e2e`（无文件，见 GAP-009）；`test:frontend`（`tests/frontend/*.mjs` 属 P4）；
   26 条 TC 的 HTTP+DB 断言（P2/P3，见 GAP-003/004/008/009；GAP-002 已由 kernel 补第 60 码关闭，契约测试文件本身仍属 P2/T8）；CI 远端未实际触发（工作流 YAML 已本地解析校验，见下）。
 - CI 工作流本地校验：`python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"` 可解析，jobs=`backend-test`/`frontend`，
-  `services.mysql.image=mysql:8.4`，后端 job 12 步（含 MySQL 客户端/Python 准备步）、前端 job 7 步；远端运行待 push 后由 lead 确认（需配置 Secret `CI_MYSQL_ROOT_PASSWORD`）。
+  `services.mysql.image=mysql:8.4`，后端 job 13 步（含 server 依赖安装与 MySQL 客户端/Python 准备步）、前端 job 7 步；远端运行待 push 后由 lead 确认（需配置 Secret `CI_MYSQL_ROOT_PASSWORD`）。
 
 ## 3. 阶段实跑记录（P2，2026-12-31，qa-verify）
 

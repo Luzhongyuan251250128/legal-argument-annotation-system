@@ -75,6 +75,9 @@ jobs:
       - name: 安装测试依赖（tests/）
         run: npm --prefix tests ci --no-audit --no-fund
 
+      - name: 安装后端运行依赖（server/，供 tests 进程内 require）
+        run: npm --prefix server ci --no-audit --no-fund
+
       - name: 引导测试库（database/schema_v2.sql → 27 表 + 种子）
         run: npm --prefix tests run db:bootstrap
 
