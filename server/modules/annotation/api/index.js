@@ -3,10 +3,10 @@
 /**
  * annotation 模块 api 层（薄控制器）。
  *
- * 分层约束（ADR-02 / spec §1.2）：只取参、鉴权中间件、调本模块 service、
+ * 分层约束（ADR-02 / spec §1.2）：只取参、挂鉴权中间件、调本模块 service、
  * 用 kernel/http `send(res, resultOrError, req.traceId)` 映射；**不写 SQL、不开事务、不判业务**。
  *
- * 计划端点（spec §2.2(e)/(f)，P2 T7/T8 落地；路径沿用根路径，无 /api/v1 前缀）：
+ * 端点（spec §2.2(e)/(f)，P2 T7/T8 落地；路径沿用根路径，无 /api/v1 前缀）：
  *   GET    /tasks/:taskId/documents/:documentId/proposition-versions/current
  *   PUT    /tasks/:taskId/documents/:documentId/proposition-versions/current
  *   POST   /tasks/:taskId/documents/:documentId/proposition-versions/finalize
@@ -18,30 +18,136 @@
  *
  * 旧接口过渡（spec §2.3，由 T3 统一 410 handler 在 server/routes/annotations.js 承接，不在本文件）：
  *   - P2 写批：PUT /tasks/:id/annotations、POST /tasks/:id/annotations/submit →
- *     410 GONE_USE_VERSIONED_ANNOTATION_API（第 60 码，待 kernel 补入 BIZ_CODE_HTTP）；
- *   - P3 读路径批：GET /tasks/:id/annotations、GET /tasks/:id/final、GET /tasks/:id/review →
- *     同码；P1–P2 保留旧实现旧 DTO，旧标注页/结果页仍依赖。
- *
- * 请求处理顺序（spec §2.1，标注类）：鉴权 401 → 权限预检 403 → 幂等键格式 422（仅 finalize /
- *   submitRelationVersion）→ 事务/行锁 task_documents → 权限复检 403 → 幂等查找 →
- *   状态/版本 409 → 结构校验 422 → 落库/状态迁移/审计 → 提交。
+ *     410 GONE_USE_VERSIONED_ANNOTATION_API；
+ *   - P3 读路径批：GET /tasks/:id/annotations、GET /tasks/:id/final、GET /tasks/:id/review → 同码。
  */
 
 /**
- * 构造 annotation 模块路由（T7/T8 逐条挂接端点；P1 T1 仅返回空 Router，
- * 避免与旧 routes/annotations.js 冲突）。
+ * 构造 annotation 模块路由。
  *
- * @param {object} [deps] T7/T8 落地时取用 `{ annotationService, send }`
+ * @param {object} deps `{ annotationService, send }`
  * @returns {Array<{path: string, router: object}>}
  */
 function createAnnotationRouters(deps = {}) {
-  void deps; // 骨架期占位：T7/T8 落地时使用
-  // 延迟 require：保证 P1 骨架在未安装 node_modules 时也能被 require（T1 完成标准）。
+  const { annotationService, send } = deps;
+  if (!annotationService) throw new TypeError('createAnnotationRouters requires annotationService');
+  if (typeof send !== 'function') throw new TypeError('createAnnotationRouters requires send');
+
   const express = require('express');
   const tasksRouter = express.Router();
 
-  // T7/T8 在 tasksRouter 上注册上述端点；
-  // 所有 handler 结构固定：取参 → 调 annotationService → send(res, result, req.traceId)。
+  const operatorOf = (req) => ({
+    userId: req.user && req.user.id !== undefined ? Number(req.user.id) : null,
+    traceId: typeof req.traceId === 'string' ? req.traceId : '',
+    ip: req.ip === undefined ? null : req.ip,
+  });
+
+  const respond = (res, req, promise) =>
+    Promise.resolve(promise).then(
+      (result) => send(res, result, req.traceId),
+      (err) => send(res, err, req.traceId),
+    );
+
+  /** 取 Idempotency-Key 头并合入 body（提交类接口）。 */
+  const withIdempotencyKey = (req) => {
+    const body = { ...(req.body || {}) };
+    const header = req.headers['idempotency-key'];
+    if (typeof header === 'string' && header !== '' && body.idempotencyKey === undefined) {
+      body.idempotencyKey = header;
+    }
+    return body;
+  };
+
+  const base = '/:taskId/documents/:documentId';
+
+  tasksRouter.get(`${base}/proposition-versions/current`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.getPropositionVersion(Number(req.params.taskId), Number(req.params.documentId), operatorOf(req)),
+    ),
+  );
+
+  tasksRouter.put(`${base}/proposition-versions/current`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.savePropositionDraft(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+        req.body || {},
+      ),
+    ),
+  );
+
+  tasksRouter.post(`${base}/proposition-versions/finalize`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.finalizePropositionVersion(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+        withIdempotencyKey(req),
+      ),
+    ),
+  );
+
+  tasksRouter.get(`${base}/relation-versions/current`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.getRelationVersion(Number(req.params.taskId), Number(req.params.documentId), operatorOf(req)),
+    ),
+  );
+
+  tasksRouter.put(`${base}/relation-versions/current`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.saveRelationDraft(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+        req.body || {},
+      ),
+    ),
+  );
+
+  tasksRouter.post(`${base}/relation-versions/submit`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.submitRelationVersion(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+        withIdempotencyKey(req),
+      ),
+    ),
+  );
+
+  tasksRouter.put(`${base}/annotation-diagram`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.saveAnnotationDiagram(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+        req.body || {},
+      ),
+    ),
+  );
+
+  tasksRouter.get(`${base}/review`, (req, res) =>
+    respond(
+      res,
+      req,
+      annotationService.getReview(Number(req.params.taskId), Number(req.params.documentId), operatorOf(req)),
+    ),
+  );
 
   return [{ path: '/tasks', router: tasksRouter }];
 }

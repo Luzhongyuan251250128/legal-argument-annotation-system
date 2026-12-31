@@ -1,3 +1,27 @@
+'use strict';
+
+/**
+ * 旧裁定接口（过渡保留，spec §2.3 第 7 行；plans T3）。
+ *
+ * POST /tasks/:id/adjudicate 在 P2 写批（批次 adjudicate）启用后返回 410 GONE_USE_PHASED_ADJUDICATION，
+ * data.replacementEndpoints 为 10 条分阶段裁定端点（4 命题裁定 + 6 关系裁定）；
+ * 未启用时继续走旧实现（旧库连接期旧裁定页可用）。
+ * P3 随本路由与 server/utils/finalVersion.js 一并删除（此后 404）。
+ *
+ * 新端点（…/proposition-adjudication/*、…/relation-adjudication/*）由 adjudication 模块提供。
+ *
+ * @param {{legacy410?: {handlerFor: Function}}} [deps]
+ * @returns {object} express.Router
+ */
+function createLegacyAdjudicationsRouter(deps = {}) {
+  const legacy410 = deps.legacy410;
+  /** 410 批次开关：启用时直接返回 410，未启用时放行到旧实现。 */
+  const gate = (entryId) => (req, res, next) => {
+    const handler = legacy410 && typeof legacy410.handlerFor === 'function' ? legacy410.handlerFor(entryId) : null;
+    if (handler) return handler(req, res);
+    return next();
+  };
+
 const express = require("express");
 const pool = require("../db");
 const { ok, fail } = require("../utils/response");
@@ -7,7 +31,7 @@ const { buildFinalVersion } = require("../utils/finalVersion");
 const router = express.Router();
 
 // 保存裁定结果
-router.post("/:id/adjudicate", authRequired, async (req, res) => {
+router.post("/:id/adjudicate", gate(7), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   const uid = req.user.id;
   const raw = (req.body && req.body.decisions) || [];
@@ -140,4 +164,8 @@ router.post("/:id/adjudicate", authRequired, async (req, res) => {
   }
 });
 
-module.exports = router;
+  return router;
+}
+
+module.exports = createLegacyAdjudicationsRouter;
+

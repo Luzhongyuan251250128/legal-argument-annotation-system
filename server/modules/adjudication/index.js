@@ -58,6 +58,7 @@ function createAdjudicationModule(deps = {}) {
   });
   const expertReferralService = createExpertReferralService({
     ...deps,
+    adjudicationRepo,
     adjudicationItemRepo,
     expertReferralRepo,
   });

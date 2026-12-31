@@ -1,3 +1,27 @@
+'use strict';
+
+/**
+ * 旧标注接口（过渡保留，spec §2.3 第 5–6、11–13 行；plans T3）。
+ *
+ * - 写路径（PUT /tasks/:id/annotations、POST /tasks/:id/annotations/submit）→ 批次 annotations-write（P2 写批）；
+ * - 读路径（GET /tasks/:id/annotations、GET /tasks/:id/final、GET /tasks/:id/review）→ 批次 annotations-read
+ *   （P3 读路径批；P1–P2 旧标注页/结果页仍需读，故默认保留旧实现）。
+ *
+ * 新端点（…/proposition-versions/*、…/relation-versions/*、…/annotation-diagram、…/review）由
+ * annotation 模块（server/modules/annotation/api）提供，本文件不注册。
+ *
+ * @param {{legacy410?: {handlerFor: Function}}} [deps]
+ * @returns {object} express.Router
+ */
+function createLegacyAnnotationsRouter(deps = {}) {
+  const legacy410 = deps.legacy410;
+  /** 410 批次开关：启用时直接返回 410，未启用时放行到旧实现。 */
+  const gate = (entryId) => (req, res, next) => {
+    const handler = legacy410 && typeof legacy410.handlerFor === 'function' ? legacy410.handlerFor(entryId) : null;
+    if (handler) return handler(req, res);
+    return next();
+  };
+
 const express = require("express");
 const pool = require("../db");
 const { ok, fail } = require("../utils/response");
@@ -26,7 +50,7 @@ async function getOrCreateVersion(conn, taskId, annotatorId) {
 }
 
 // 拉取标注内容
-router.get("/:id/annotations", authRequired, async (req, res) => {
+router.get("/:id/annotations", gate(11), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   const uid = req.user.id;
   try {
@@ -96,7 +120,7 @@ router.get("/:id/annotations", authRequired, async (req, res) => {
 });
 
 // 保存标注（草稿态）
-router.put("/:id/annotations", authRequired, async (req, res) => {
+router.put("/:id/annotations", gate(5), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   const uid = req.user.id;
   const { propositions = [], relations = [] } = req.body || {};
@@ -174,7 +198,7 @@ router.put("/:id/annotations", authRequired, async (req, res) => {
 });
 
 // 提交标注
-router.post("/:id/annotations/submit", authRequired, async (req, res) => {
+router.post("/:id/annotations/submit", gate(6), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   const uid = req.user.id;
   const conn = await pool.getConnection();
@@ -262,7 +286,7 @@ router.post("/:id/annotations/submit", authRequired, async (req, res) => {
 });
 
 // 拉取最终裁定版本（供结果页只读展示）
-router.get("/:id/final", authRequired, async (req, res) => {
+router.get("/:id/final", gate(12), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   try {
     const [taskRows] = await pool.query(
@@ -328,7 +352,7 @@ router.get("/:id/final", authRequired, async (req, res) => {
 });
 
 // 拉取比对数据（供裁定页使用）
-router.get("/:id/review", authRequired, async (req, res) => {
+router.get("/:id/review", gate(13), authRequired, async (req, res) => {
   const taskId = Number(req.params.id);
   try {
     const [taskRows] = await pool.query(
@@ -426,4 +450,8 @@ router.get("/:id/review", authRequired, async (req, res) => {
   }
 });
 
-module.exports = router;
+  return router;
+}
+
+module.exports = createLegacyAnnotationsRouter;
+

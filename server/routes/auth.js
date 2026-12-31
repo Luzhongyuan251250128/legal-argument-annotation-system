@@ -9,6 +9,10 @@ const router = express.Router();
 // 转换用户对象为前端格式
 function toUser(row) {
   if (!row) return null;
+  const roles = safeParseJSON(row.roles, []);
+  const roleList = Array.isArray(roles) ? roles : [];
+  // canExport 口径与 kernel assertCanExport 一致（账号级：can_export===1 或 roles 含 'creator'）
+  const canExport = Number(row.can_export) === 1 || roleList.includes('creator');
   return {
     id: row.id,
     username: row.username,
@@ -16,8 +20,9 @@ function toUser(row) {
     email: row.email,
     phone: row.phone,
     organization: row.organization,
-    roles: safeParseJSON(row.roles, []),
+    roles: roleList,
     teachingRole: row.teaching_role,
+    canExport,
   };
 }
 
@@ -93,6 +98,7 @@ router.post("/register", async (req, res) => {
       displayName,
       roles: [],
       teachingRole: role,
+      canExport: false,
     });
   } catch (e) {
     fail(res, "注册失败：" + e.message);

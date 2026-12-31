@@ -1,80 +1,138 @@
-require("dotenv").config();
-const path = require("path");
-const express = require("express");
-const cors = require("cors");
+'use strict';
 
-const { fail } = require("./utils/response");
-const { authRequired } = require("./middleware/auth");
+/**
+ * server/app.js —— 应用工厂（spec §2「server/app.js（装配）」、plans T15）。
+ *
+ * - `createApp({ pool?, container? })` 返回 express 应用；`module.exports = app` 兼容旧入口，
+ *   同时导出 `module.exports.createApp = createApp`；**仅 `require.main === module` 时 `app.listen`**
+ *   （import 不 listen；`npm start` 仍为 `node app.js`）。
+ * - 中间件顺序：trust proxy → kernel `traceMiddleware`（写 `req.traceId`、回 `X-Trace-Id`，旧路由也生效）
+ *   → cors → json/urlencoded → `/health` → 静态前端 → 路由 → kernel `notFoundHandler` + `errorHandler`。
+ * - 路由装配：保留路由（auth/users/admin/labels/teaching）+ 旧过渡路由（未启用 410 批次时服务旧实现）
+ *   + 6 个模块 router（task/annotation/adjudication/export/teaching/guide，均以 authRequired 挂载）。
+ * - `/exports` 静态目录：P1–P2 暂留；P3（T11/T12）与 `POST /exports` 410 同批移除
+ *   （`LEGACY_STATIC_EXPORTS=0` 可提前关闭）。
+ * - 旧接口 410 批次：环境变量 `LEGACY_410_BATCHES`（默认空 = 全部未启用，旧页面继续可用）；
+ *   可用批次见 `server/routes/legacy410.js`。
+ */
 
-const authRouter = require("./routes/auth");
-const usersRouter = require("./routes/users");
-const labelsRouter = require("./routes/labels");
-const tasksRouter = require("./routes/tasks");
-const annotationsRouter = require("./routes/annotations");
-const adjudicationsRouter = require("./routes/adjudications");
-const documentsRouter = require("./routes/documents");
-const exportsRouter = require("./routes/exports");
-const teachingRouter = require("./routes/teaching");
-const adminRouter = require("./routes/admin");
+require('dotenv').config();
 
-const app = express();
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
 
-// 部署在 nginx / 负载均衡后面时，正确识别 https 协议与客户端 IP
-// 影响 req.protocol（导出时拼下载地址）与 req.ip（审计日志）
-app.set("trust proxy", 1);
+const { createContainer, loadKernel } = require('./container');
+const { createLegacy410, resolveBatches } = require('./routes/legacy410');
+const { authRequired } = require('./middleware/auth');
 
-// 基础中间件
-app.use(cors({ origin: process.env.CORS_ORIGIN || "*" }));
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true }));
+/**
+ * 构造 express 应用。
+ *
+ * @param {object} [deps]
+ * @param {object} [deps.pool] 测试注入的连接池（默认 require('./db')）
+ * @param {object} [deps.container] 测试注入的 container 替身
+ * @param {string} [deps.legacy410Batches] 410 批次（默认取 process.env.LEGACY_410_BATCHES）
+ * @returns {object} express app
+ */
+function createApp(deps = {}) {
+  const container = deps.container || createContainer({ pool: deps.pool });
+  const kernel = container.kernel || loadKernel();
+  const { send, ServiceResult } = container;
 
-// 静态资源：导出的文件
-app.use("/exports", express.static(path.join(__dirname, "exports")));
+  const legacy410 = createLegacy410({
+    send,
+    ServiceResult,
+    batches: resolveBatches(
+      deps.legacy410Batches === undefined ? process.env.LEGACY_410_BATCHES : deps.legacy410Batches,
+    ),
+  });
 
-// 健康检查
-app.get("/health", (req, res) =>
-  res.json({ code: 0, message: "ok", data: { ts: Date.now() } }),
-);
+  const app = express();
 
-// 前端静态页面：访问 / 直接打开 index.html
-app.use("/", express.static(path.join(__dirname, "..", "frontend")));
+  // 部署在 nginx / 负载均衡后面时，正确识别 https 协议与客户端 IP
+  // 影响 req.protocol（导出时拼下载地址）与 req.ip（审计日志）
+  app.set('trust proxy', 1);
 
-// 认证相关（无需登录的部分由路由内部处理）
-app.use("/auth", authRouter);
+  // trace 上下文（路由前；旧路由也生效）
+  app.use(kernel.http.traceMiddleware);
 
-// 以下路由全部要求登录
-app.use("/users", authRequired, usersRouter);
-app.use("/labels", authRequired, labelsRouter);
-app.use("/tasks", authRequired, tasksRouter);
+  // 基础中间件
+  app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true }));
 
-// 任务下的子资源：annotations / review / adjudicate
-// 注意：tasksRouter 已经挂在 /tasks；为避免路径冲突，这里把 annotations 与 adjudications 的路径直接并入
-app.use("/tasks", authRequired, annotationsRouter);
-app.use("/tasks", authRequired, adjudicationsRouter);
-app.use("/admin", authRequired, adminRouter);
+  // 静态资源：导出的文件（P3 移除；`LEGACY_STATIC_EXPORTS=0` 可提前关闭）
+  if (process.env.LEGACY_STATIC_EXPORTS !== '0') {
+    app.use('/exports', express.static(path.join(__dirname, 'exports')));
+  }
 
-// 我的任务需要单独挂载到 /my-tasks
-app.get("/my-tasks", authRequired, (req, res, next) => {
-  req.url = "/my";
-  tasksRouter.handle(req, res, next);
-});
+  // 健康检查（P1–P2 旧形；P3 切统一信封）
+  app.get('/health', (req, res) => res.json({ code: 0, message: 'ok', data: { ts: Date.now() } }));
 
-app.use("/documents", authRequired, documentsRouter);
-app.use("/exports", authRequired, exportsRouter); // 注意：POST /exports 与静态 GET 不冲突
-app.use("/teaching", authRequired, teachingRouter);
+  // 前端静态页面：访问 / 直接打开 index.html
+  app.use('/', express.static(path.join(__dirname, '..', 'frontend')));
 
-// 404
-app.use((req, res) =>
-  fail(res, "接口不存在: " + req.method + " " + req.originalUrl, 404, 404),
-);
+  /* ---------------- 保留路由（P3 统一切信封） ---------------- */
 
-// 全局错误
-app.use((err, req, res, next) => {
-  console.error("[error]", err);
-  fail(res, err.message || "服务器内部错误", 500, 500);
-});
+  app.use('/auth', require('./routes/auth'));
+  app.use('/users', authRequired, require('./routes/users').createUsersRouter({
+    pool: container.pool,
+    txKernel: container.txKernel,
+    auditService: container.auditService,
+  }));
+  app.use('/admin', authRequired, require('./routes/admin').createAdminRouter({
+    pool: container.pool,
+    txKernel: container.txKernel,
+    auditService: container.auditService,
+  }));
+  app.use('/labels', authRequired, require('./routes/labels')({
+    pool: container.pool,
+    guideQueryPort: container.ports.guideQueryPort,
+    legacy410,
+  }));
+  app.use('/teaching', authRequired, require('./routes/teaching'));
+
+  /* ---------------- 旧过渡路由（410 批次未启用时服务旧实现） ---------------- */
+
+  app.use('/tasks', authRequired, require('./routes/tasks')({ legacy410 }));
+  app.use('/tasks', authRequired, require('./routes/annotations')({ legacy410 }));
+  app.use('/tasks', authRequired, require('./routes/adjudications')({ legacy410 }));
+  app.use('/exports', authRequired, require('./routes/exports')({ legacy410 }));
+
+  /* ---------------- 6 个模块 router ---------------- */
+
+  for (const entry of container.routers) {
+    app.use(entry.path, authRequired, entry.router);
+  }
+
+  // 「我的任务」兼容别名：/my-tasks → task 模块的 /tasks/my
+  const taskModuleRouter = container.modules
+    ? (container.modules.task.routers || []).find((entry) => entry.path === '/tasks')
+    : null;
+  if (taskModuleRouter) {
+    app.use('/my-tasks', authRequired, (req, res, next) => {
+      req.url = '/my';
+      return taskModuleRouter.router(req, res, next);
+    });
+  }
+
+  /* ---------------- 未知路由 404 / 异常 500（kernel/http） ---------------- */
+
+  app.use(kernel.http.notFoundHandler);
+  app.use(kernel.http.errorHandler);
+
+  return app;
+}
+
+const app = createApp();
 
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, () => {
-  console.log("论证标注工作台后端已启动: http://localhost:" + PORT);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log('论证标注工作台后端已启动: http://localhost:' + PORT);
+  });
+}
+
+module.exports = app;
+module.exports.createApp = createApp;

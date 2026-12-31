@@ -1,3 +1,24 @@
+'use strict';
+
+/**
+ * 旧导出接口（过渡保留，spec §2.3 第 10 行；plans T3）。
+ *
+ * POST /exports 的 410（GONE_USE_TASK_EXPORT_API）handler 已就绪，批次 exports 默认未启用：
+ * P3 与 export 模块新导出端点（POST/GET /tasks/:taskId/exports、GET /exports/:exportId/download）
+ * 同批启用，并同批移除 server/app.js 的 /exports 静态目录。
+ *
+ * @param {{legacy410?: {handlerFor: Function}}} [deps]
+ * @returns {object} express.Router
+ */
+function createLegacyExportsRouter(deps = {}) {
+  const legacy410 = deps.legacy410;
+  /** 410 批次开关：启用时直接返回 410，未启用时放行到旧实现。 */
+  const gate = (entryId) => (req, res, next) => {
+    const handler = legacy410 && typeof legacy410.handlerFor === 'function' ? legacy410.handlerFor(entryId) : null;
+    if (handler) return handler(req, res);
+    return next();
+  };
+
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
@@ -556,7 +577,7 @@ async function buildExcelBuffer(
 }
 
 // 请求导出：按 format 生成 JSON / Excel / SVG
-router.post("/", authRequired, async (req, res) => {
+router.post("/", gate(10), authRequired, async (req, res) => {
   const { taskId, filename, format, guidelineVersion, positions } =
     req.body || {};
   if (!taskId) return fail(res, "缺少任务 ID");
@@ -716,4 +737,8 @@ router.post("/", authRequired, async (req, res) => {
   }
 });
 
-module.exports = router;
+  return router;
+}
+
+module.exports = createLegacyExportsRouter;
+

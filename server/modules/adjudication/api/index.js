@@ -3,10 +3,10 @@
 /**
  * adjudication 模块 api 层（薄控制器）。
  *
- * 分层约束（ADR-02 / spec §1.2）：只取参、鉴权中间件、调本模块 service、
+ * 分层约束（ADR-02 / spec §1.2）：只取参、挂鉴权中间件、调本模块 service、
  * 用 kernel/http `send(res, resultOrError, req.traceId)` 映射；**不写 SQL、不开事务、不判业务**。
  *
- * 计划端点（设计表 6-1 / 6-3，spec §2.2；P2 T9 命题裁定、P2→P3 T10 关系裁定）：
+ * 端点（设计表 6-1 / 6-3，spec §2.2；P2 T9 命题裁定、P2→P3 T10 关系裁定）：
  * 命题裁定（4）：
  *   GET  /tasks/:taskId/documents/:documentId/proposition-adjudication/workspace
  *   PUT  /tasks/:taskId/documents/:documentId/proposition-adjudication/draft
@@ -21,31 +21,147 @@
  *   POST /tasks/:taskId/documents/:documentId/relation-adjudication/expert-referrals
  *
  * 旧接口过渡（spec §2.3 第 7 行，由 T3 统一 410 handler 在 server/routes/adjudications.js 承接）：
- *   `POST /tasks/:id/adjudicate` → P2 起 410 GONE_USE_PHASED_ADJUDICATION，
- *   `data.replacementEndpoints` = 上述 10 条（元素格式 `"METHOD /path"`，保留 `:taskId`/`:documentId`）；
- *   P3 随旧裁定路由与 `server/utils/finalVersion.js` 一并删除（此后 404）。
- *   410 handler 不进入业务写逻辑、不写业务审计。
- *
- * 请求处理顺序（spec §2.1）：鉴权 401 → 权限预检 403 → 幂等键格式 422（仅 submit）→
- *   事务/行锁 task_documents → 权限复检 403 → 幂等查找 → 状态/版本 409 →
- *   阻断 409 → 条目/结构 422 → 图示 422 → 落库/快照/状态/审计 → 提交。
+ *   `POST /tasks/:id/adjudicate` → 410 GONE_USE_PHASED_ADJUDICATION（replacementEndpoints 10 条）。
  */
 
 /**
- * 构造 adjudication 模块路由（T9/T10 逐条挂接端点；P1 T1 仅返回空 Router，
- * 避免与旧 routes/adjudications.js 冲突）。
+ * 构造 adjudication 模块路由。
  *
- * @param {object} [deps] T9/T10 落地时取用 `{ adjudicationService, expertReferralService, send }`
+ * @param {object} deps `{ adjudicationService, expertReferralService, send }`
  * @returns {Array<{path: string, router: object}>}
  */
 function createAdjudicationRouters(deps = {}) {
-  void deps; // 骨架期占位：T9/T10 落地时使用
-  // 延迟 require：保证 P1 骨架在未安装 node_modules 时也能被 require（T1 完成标准）。
+  const { adjudicationService, expertReferralService, send } = deps;
+  if (!adjudicationService) throw new TypeError('createAdjudicationRouters requires adjudicationService');
+  if (typeof send !== 'function') throw new TypeError('createAdjudicationRouters requires send');
+
   const express = require('express');
   const tasksRouter = express.Router();
 
-  // T9/T10 在 tasksRouter 上注册上述 10 个端点；
-  // 所有 handler 结构固定：取参 → 调 service → send(res, result, req.traceId)。
+  const operatorOf = (req) => ({
+    userId: req.user && req.user.id !== undefined ? Number(req.user.id) : null,
+    traceId: typeof req.traceId === 'string' ? req.traceId : '',
+    ip: req.ip === undefined ? null : req.ip,
+  });
+
+  const respond = (res, req, promise) =>
+    Promise.resolve(promise).then(
+      (result) => send(res, result, req.traceId),
+      (err) => send(res, err, req.traceId),
+    );
+
+  const withIdempotencyKey = (req) => {
+    const body = { ...(req.body || {}) };
+    const header = req.headers['idempotency-key'];
+    if (typeof header === 'string' && header !== '' && body.idempotencyKey === undefined) {
+      body.idempotencyKey = header;
+    }
+    return body;
+  };
+
+  const base = '/:taskId/documents/:documentId';
+  const idsOf = (req) => [Number(req.params.taskId), Number(req.params.documentId)];
+
+  /* ---------------- 命题裁定 ---------------- */
+
+  tasksRouter.get(`${base}/proposition-adjudication/workspace`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.getPropositionWorkspace(taskId, documentId, operatorOf(req), {
+        includeGranularityHint: req.query.includeGranularityHint === 'true',
+      }),
+    );
+  });
+
+  tasksRouter.put(`${base}/proposition-adjudication/draft`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.savePropositionDecisions(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
+
+  tasksRouter.post(`${base}/proposition-adjudication/submit`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.submitPropositionAdjudication(taskId, documentId, operatorOf(req), withIdempotencyKey(req)),
+    );
+  });
+
+  tasksRouter.post(`${base}/proposition-adjudication/reopen-personal-finalization`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.reopenPersonalFinalization(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
+
+  /* ---------------- 关系裁定 ---------------- */
+
+  tasksRouter.get(`${base}/relation-adjudication/workspace`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.getRelationWorkspace(taskId, documentId, operatorOf(req), {
+        includeGranularityHint: req.query.includeGranularityHint === 'true',
+      }),
+    );
+  });
+
+  tasksRouter.put(`${base}/relation-adjudication/draft`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.saveRelationDecisions(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
+
+  tasksRouter.post(`${base}/relation-adjudication/submit`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.submitRelationAdjudication(taskId, documentId, operatorOf(req), withIdempotencyKey(req)),
+    );
+  });
+
+  tasksRouter.post(`${base}/relation-adjudication/proposition-revisions`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.revisePropositionSet(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
+
+  tasksRouter.put(`${base}/relation-adjudication/diagram`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    return respond(
+      res,
+      req,
+      adjudicationService.saveWorkbenchDiagram(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
+
+  tasksRouter.post(`${base}/relation-adjudication/expert-referrals`, (req, res) => {
+    const [taskId, documentId] = idsOf(req);
+    if (!expertReferralService) {
+      return respond(res, req, Promise.reject(new Error('expertReferralService is not wired')));
+    }
+    return respond(
+      res,
+      req,
+      expertReferralService.createOrBackfill(taskId, documentId, operatorOf(req), req.body || {}),
+    );
+  });
 
   return [{ path: '/tasks', router: tasksRouter }];
 }
