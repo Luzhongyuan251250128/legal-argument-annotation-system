@@ -91,7 +91,16 @@ jobs:
           python3 --version
 
       - name: test:db（L0 DDL 门禁 + 约束边界门禁 55 例 + 基线夹具 loader；串行）
-        run: npm --prefix tests run test:db
+        shell: bash
+        run: |
+          set +e
+          npm --prefix tests run test:db 2>&1 | tee /tmp/test-db.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            msg=$(tail -n 30 /tmp/test-db.log | tr '\r\n' '  ' | cut -c1-1400)
+            echo "::error title=test:db failed::$msg"
+          fi
+          exit "$rc"
 
       - name: test:integration（P2 起启用；无测试文件时记“未启用”，不计通过）
         shell: bash

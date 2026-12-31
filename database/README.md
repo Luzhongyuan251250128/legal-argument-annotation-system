@@ -210,7 +210,8 @@ SELECT id, rel_code, dedup_key, status, status_reason FROM relations WHERE statu
    `TEST_DB_NAME=<其他 _test 库>` 隔离，但需要账号对该库有建库/建表权限（本地 `laas_dev` 仅对
    `argument_annotator`、`argument_annotator_v2`、`argument_annotator_v2_test` 三个库有权限）。
 3. **`audit_logs.event_type` 缺列行为**：本机 `26.7.0` 上 ENUM NOT NULL 无默认列缺列时**不报 1364**，
-   而是取枚举首值 `GUIDELINE`（见约束测试 `REF-1364b`）；写入路径必须显式提供 `event_type`。
+   而是取枚举首值 `GUIDELINE`；标准 MySQL 8.4（CI 镜像）strict 模式下则报 `1364 Field 'event_type' doesn't have a default value`。
+   约束测试 `REF-1364b` 兼容两种版本行为；**写入路径无论版本都必须显式提供 `event_type`**。
 4. **`MD5()`** 在本机已被移除，抽样哈希统一 `SHA2(...,256)`。
 5. **旧库排序规则**为 `utf8mb4_0900_ai_ci`（旧 `schema.sql` 只写 `DEFAULT CHARSET=utf8mb4`），
    跨库比较必须显式 `COLLATE`（迁移脚本已处理）。

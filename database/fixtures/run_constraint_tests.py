@@ -433,9 +433,9 @@ CASES = [
     ("REF-1364", "非 ENUM 的 NOT NULL 无默认列缺失 → 1364（strict）",
      "INSERT INTO idempotency_records (scope) VALUES ('EXPORT')",
      "1364", True),
-    ("REF-1364b", "ENUM NOT NULL 无默认列缺失（audit_logs.event_type）→ 本机 26.7.0 取首值 GUIDELINE，rc=0",
+    ("REF-1364b", "ENUM NOT NULL 无默认列缺失（audit_logs.event_type）→ MySQL 8.4 strict 报 1364 / 本机 26.7.0 取首值 GUIDELINE（两种行为均接受）",
      "INSERT INTO audit_logs (action) VALUES ('task.reset')",
-     "ok", True),
+     "ok_or_1364", True),
     ("REF-1048", "audit_logs.event_type 显式 NULL → 1048",
      "INSERT INTO audit_logs (event_type, action) VALUES (NULL, 'task.reset')",
      "1048", True),
@@ -517,6 +517,10 @@ def _run_suite():
         if expect == "ok":
             ok = (rc == 0)
             detail = first if first else "rc=0"
+        elif expect == "ok_or_1364":
+            # MySQL 8.4 标准 strict 行为报 1364；本机 26.7.0 对 ENUM NOT NULL 无默认列取首值返回 rc=0。
+            ok = (rc == 0) or (rc != 0 and "1364" in err)
+            detail = first if rc != 0 else "rc=0"
         else:
             ok = (rc != 0) and (expect in err)
             detail = first
