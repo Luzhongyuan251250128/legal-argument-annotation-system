@@ -1,5 +1,7 @@
 # docs-acceptance 工作计划（文档与验收口径）
 
+> 修订记录（2026-12-31，第 6 版）：**P0.5（T1～T4）与 P2（T7）完成**——新建 `docs/trace/appendix-c-mapping.md`、`docs/trace/round7-recheck.md`；回填 `<用例>/06_追溯矩阵.md`；`<需求>/_src/04` 对齐；回写 `<用例>/00～03` 与 `<需求>/_src/01～04`（C-04/C-06/C-07/C-08/C-09/C-12、指南 v1.2、P2 写批 410 注记）；`make_srs.py`/`make_docx.py` 补 v1.2/v1.1 修订行与附录 B、`load_maps` 只取 R-01～R-34；重建 SRS v1.2 与 用例 v1.1 docx；T12 自检通过。P3（T8）、P4（T9）未提前执行；设计正文（表 6-8 第 60 码、附录 C 回写状态）仍待 T8/T9。同步 §2 的 P0.5/P2 状态。
+>
 > 修订记录（2026-12-31，第 5 版）：P1 收尾——**T6 完成**（db-migration P1 交付到位后按其 `database/README.md`/`reports/reconciliation.md` 实值改写 `docs/setup.md` 与 `README.md`，`requirements-by-phase.md` 加文首历史行，`_src` 回写 G-07 三处）；P1（T5+T6）全部完成；下一步为 P0.5（T1～T4）与 P2（T7）。
 >
 > 修订记录（2026-12-31，第 4 版）：P1 执行记录——**T5 完成**（三套构建脚本版本常量统一、默认输出名/封面/编号/页眉与文件名一致；新增 `<设计>/_gen/export_pdf.py`；设计 docx/pdf v1.1 重建并抽查表 6-8、附录 B 首表（28 表，首表 `users`）、附录 C 23 行与 `D` 一致；SRS/用例仅改脚本未重建，重建留给 T7～T10）；**T6 暂停**（`database/` 尚无 P1 最终交付说明：缺 `database/README.md`、`database/reports/reconciliation.md`、`database/migrations/`、`database/grants/`；不按草案路径预写）；P0.5（T1～T4）尚未执行（`docs/trace/` 未建）；同步 §2 的 P1 状态。
@@ -38,9 +40,9 @@
 |---|---|---|
 | **P0 第 2 版** | 本计划、spec 更新与 `docs/decisions/decided-baseline.md` | 已完成 |
 | **P0 第 3 版** | 按用户追加两项决策（2026-12-28）更新三个文件：允许回写设计正文、T5 起预先授权 | 已完成 |
-| **P0.5 文档基线整理** | T1、T2、T3、T4 | **未开始**（BL-1 已于 2026-12-28 授权：可改 `<用例>/06_追溯矩阵.md`，新建 `docs/trace/appendix-c-mapping.md`、`docs/trace/round7-recheck.md`；2026-12-31 检查 `docs/trace/` 尚不存在）；不依赖其他裁决与代码；`decided-baseline.md` 已落盘，映射表“状态/依据”列直接引用 |
+| **P0.5 文档基线整理** | T1、T2、T3、T4 | **已完成（2026-12-31）**：`docs/trace/appendix-c-mapping.md`（23/23 行 + 表外 4 项 + 偏离/补充登记 + 对齐偏差 A-1～A-7）、`docs/trace/round7-recheck.md`（N1/N2/N3 + PDF 41/53 页）、`<用例>/06_追溯矩阵.md`（§二 34 行模块/测试列、§三/§四/§五 去向、§7.1/§7.4）、`<需求>/_src/04`（A.1/A.3/A.5）。偏差清单 A-1～A-7 中的 A-7（示例方法名与设计注册名不一致）与 A-1/A-2/A-3（设计侧子域/场景 TC 表述差异）待 lead 确认，未擅改 06 示例；不依赖其他裁决与代码 |
 | **P1 数据模型与基础设施** | T5、T6 | **已完成（2026-12-31）**。T5：三套构建脚本版本常量统一（SRS v1.2 / 用例 v1.1 / 设计 v1.1）、默认输出名与封面/编号/页眉一致；新增 `<设计>/_gen/export_pdf.py`；设计 docx/pdf v1.1 重建并抽查通过（表 6-8、附录 B 首表 `users`+28 表、附录 C 23 行，PDF 62 页）；SRS/用例仅治理脚本、未重建（内容回写在 T7～T9）。T6：db-migration P1 交付到位后（`database/README.md`、`reports/reconciliation.md`、`migrations/`、`fixtures/`、`schema_v2.sql` 27 表、可选缓存 28 表）改写 `docs/setup.md` 与 `README.md`、`requirements-by-phase.md` 文首历史行、`_src` 回写 G-07 三处。遗留：README 流程/标签与接口安全说明待 T7/T8；`database/grants/app_account_grants.sql` 属 P3 |
-| **P2 四阶段状态机与服务层** | T7（+T10 的 SRS/用例重建） | BL-2 已确认，无需再等裁决；实现层参考 kernel-domain/backend-modules 进度但不阻塞回写；P2 写批 410 说明按 BE-Q2 落笔 |
+| **P2 四阶段状态机与服务层** | T7（+T10 的 SRS/用例重建） | **已完成（2026-12-31）**：已回写 C-04/C-06/C-07/C-08/C-09/C-12 到 `<用例>/00～03` 与 `<需求>/_src/01～04`（四阶段、任务 9 态/文书 11 态、15 个 DocEvent、唯一命题集基线、多文书任务、指南 v1.2 关 TBD-01、P2 写批 410 注记）；SRS v1.2 与用例 v1.1 docx 重建；映射表对应行改“已回写至 用例 v1.1 / SRS v1.2”；P3（T8）/P4（T9）未提前做；设计正文回写（表 6-8 第 60 码、附录 C 回写状态）仍待 T8/T9 |
 | **P3 裁定硬校验/权限/快照/导出** | T8（+T10 重建） | BL-3 已确认；安全/下载/权限实值与 backend-modules、qa-verify、db-migration 交付核对（`laas_app` 授权、审计新列同批、P3 统一信封同窗）；P3 读/导出批 410 依据 BE-Q2 |
 | **P4 教学支持与收尾** | T9、T11、T10 终版、T12 终检 | BL-5 已确认（10% 差异度按设计实现、手册/部署/证据索引归本角色、BR-31/BR-39⑥ 各增 Q/D 条目）；教学按实际落地写；其余保持“待下一版同步”标注直到 P4 执行 |
 

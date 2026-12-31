@@ -289,6 +289,10 @@ def load_maps():
             cells = [c.strip() for c in s.strip("|").split("|")]
             if len(cells) < 4 or not re.fullmatch(r"\d+", cells[0]):
                 continue
+            # 来源需求号仅 R-01…R-34（06 附录 §二，对应需求文档 34 条来源需求）；
+            # 06 §三/§四（#35～#59）为指南与教学追溯行，不作为 R-xx 来源号参与映射。
+            if not 1 <= int(cells[0]) <= 34:
+                continue
             rid = "R-" + str(int(cells[0])).zfill(2)
             ucs = re.findall(r"UC-[\d.]+", cells[3])
             brs = _expand_br(cells[4])
@@ -381,7 +385,7 @@ para("团队：第五十六组", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, fir
 para("提交人：卢忠源", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("成员：____________________________", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("版本：%s" % VERSION, 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
-para("2026 年 11 月 22 日", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
+para("2026 年 12 月 31 日", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 page_break()
 
 # ---------------- 文档信息 ----------------
@@ -395,17 +399,18 @@ add_table([
     ["模板", "IEEE 830-1998 软件需求规格说明；第 3 章采用版本 5（按系统特性组织）"],
     ["编制", "第五十六组"],
     ["提交人", "卢忠源"],
-    ["日期", "2026-11-22"],
-    ["依据", "需求文档（按阶段组织）、完整用例文档 v1.0、原型、标注指南 v1.2/v1.1、课堂口径"],
+    ["日期", "2026-12-31"],
+    ["依据", "需求文档（按阶段组织）、完整用例文档 v1.1、原型、标注指南 v1.2（导入时人工选定）、课堂口径"],
 ], widths=[3.4, 12.4], size=9.5)
 doc.add_heading("修订记录", level=2)
 # 修订记录：v1.0 首版；v1.1 评审修订（依据 `../../00_SRS决策记录.md` §五，提交件
-# `…_v1.1_评审修订.docx`）；v1.2 行在回写内容冻结并出正式件时按 D-7 补入
-# （版本号、日期、变更条目、依据），不得预写未完成的回写内容。
+# `…_v1.1_评审修订.docx`）；v1.2 行按 D-7 补入（版本号、日期、变更条目、依据），
+# 后续 P3/P4 回写在同一 v1.2 内累积条目并在重建前更新本行，不得预写未完成的回写内容。
 add_table([
     ["版本", "日期", "修订内容", "作者"],
     ["v1.0", "2026-11-22", "首版：按 IEEE 830 版本 5 组织 F1–F6 功能需求，补 3.1/3.3–3.6、附录 A–D", "第五十六组"],
     ["v1.1", "2026-11-22", "评审修订：新增 A.3 全量 RID 追溯（100 条 RID）；补 RID-F2-17、RID-F4-13/14、RID-F3-17、RID-F5-12、RID-F6-19；D 编号统一 D-01…D-15；附录 D 改二级标题；测试编号与 `06_追溯矩阵` 对齐（依据 `00_SRS决策记录.md` §五）", "第五十六组"],
+    ["v1.2", "2026-12-31", "P2 回写（按设计联动修订，C-04/C-06/C-07/C-08/C-12）：四阶段流程与任务 9 态/文书 11 态（RID-F2-11、F2-17）；多文书任务与文书级成员/恰 1 名裁定人（F2-07/08/09/13/14）；唯一命题集为关系基线（F3-08/09/16/17、F4-05/06/07/08/11）；裁定工作台与快照（F4 刺激/响应序列）；指南版本统一 v1.2、Q-01 结项、TBD-01 关闭（F1-03、2.5、附录 C）；3.1.4 增“旧接口 410 分批（P2 写批）”；A.1 模块列/TC 口径与 A.3 汇总说明（依据 `00_SRS决策记录.md` §六、`docs/trace/appendix-c-mapping.md`）", "第五十六组"],
 ], widths=[2.0, 3.0, 9.0, 2.2], size=9)
 page_break()
 
