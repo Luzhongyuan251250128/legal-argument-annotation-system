@@ -1,6 +1,8 @@
 # db-migration 工作 spec（数据库与迁移）
 
 > 角色：项目级智能体 `db-migration`；约束来源：`.codebuddy/agents/db-migration.md`；日期：2026-12-28。
+> 修订记录（2026-12-31，r5，P4/T13 交付与实跑——教学物理表 + 可选缓存核对 + 授权更新）：
+> ① 新增 `database/teaching_schema.sql`（15 张 `teaching_*` 独立物理表，附录 B 28 表之外，`CREATE TABLE IF NOT EXISTS` 幂等、无视图/触发器/存储过程/种子；表间 22 个内部 FK、**与生产表零 FK 交叉**，仅落“逻辑引用”列）；表名沿用设计 `round3_R2` 教学子域命名（`teaching_exercises`/`teaching_exercise_items`/`teaching_publications`/`teaching_result_sets`/`teaching_propositions`/`teaching_relations`/`teaching_relation_endpoints`/`teaching_comparisons`/`teaching_diff_items`/`teaching_layouts`）+ 最小补充 `teaching_classes`/`teaching_class_members`/`teaching_knowledge_points`/`teaching_item_knowledge_points`/`teaching_reviews`。**口径假设已列（设计未冻结逐表 DDL，按 RID-F6-01～20 最小集）：** 标准答案/学生作答同表 `teaching_result_sets(result_kind)`、生效标准答案靠生成列 `effective_flag` 唯一兜底；机器不产出分数（`teacher_score/grade` 仅在 `teaching_comparisons`/`teaching_reviews`）；`diff_type` 7 值（`MISSING`/`EXTRA`/`PROPOSITION_BOUNDARY`/`PROPOSITION_LABEL`/`RELATION_TYPE`/`RELATION_DIRECTION`/`RELATION_NESTING`）；`teaching_exercises.class_id` 单班归属（与 backend §2.2(g) 一致）；站内通知消息表不属本脚本（kernel/notify，D:170）。② `database/schema_v2_optional_cache.sql` **未改**（与 `schema_v2.sql` 注释块逐字一致；无 `IF NOT EXISTS`，重复执行 1050 属预期）；shard 实测 27→28（附录 B 口径）、`teaching_*` 不计入 27/28、含教学表总数 42（27+15）/43（28+15）/目标库迁移后 47（27+15+5 legacy）；**统计教学表须排除 `%_legacy`**（`teaching_practices_legacy` 亦以 `teaching_` 开头）。③ `database/grants/app_account_grants.sql` 新增 §4：15 张 `teaching_*` 逐表 `SELECT,INSERT,UPDATE,DELETE`（两 host；spec §4 P4 行未设只增/只读表 → 常规 CRUD）；原可选块顺延为 §5 并增 §5.2 教学表可选收紧（默认注释）；**执行前须已加载 `teaching_schema.sql`（否则 1146）**；P3 三张只增表权限、`*_legacy` 零权限、`__APP_DB_PASSWORD__` 占位均不变。④ 实跑（本机 MySQL 服务端 26.7.0 / 客户端 8.4.9；shard `argument_annotator_v2_dbwork_test`，**未触碰 `argument_annotator_v2_test`**）：`schema_v2`→`teaching_schema` 27→42、重复加载 rc=0、反向/独立加载 15→42、+可选缓存 43（附录 B 28）、零跨表 FK 0、15 表 22 FK/24 UNIQUE/24 CHECK、全部 InnoDB+`utf8mb4_unicode_ci`、视图/触发器/routines 0；24 例约束探针（事务内 `ROLLBACK`）符合预期；目标库 `argument_annotator_v2` additive 32→47 且既有数据不变（`users=7/tasks=4/documents=4/audit_logs=3/teaching_practices_legacy=2`）；授权脚本 3 次 rc=0、每 host `TABLE_PRIVILEGES` 162 行/42 表、`SHOW GRANTS` 43 行、教学表 CRUD 全通、P3 三张只增表 UPDATE/DELETE 6 条仍 1142、`*_legacy`/旧库 1142、其他 19 账号 grants diff 空。详见 `database/reports/p4_teaching_schema.md` 与 `database/README.md` §12。
 > 修订记录（2026-12-31，r4，P3/T12 交付与实跑）：
 > ① 交付 `database/grants/app_account_grants.sql`：`'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'` 建号（口令占位 `__APP_DB_PASSWORD__` 保留在脚本内），**逐表 GRANT** 落地 24 张常规表 `SELECT,INSERT,UPDATE,DELETE` + 3 张只增表 `audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`；不做 schema 级通配授权（MySQL 无表级 deny，schema 级 GRANT 后表级 REVOKE 无效），不授 DDL/GRANT/FILE/SUPER、不授旧库 `argument_annotator`、不改 root/`laas_dev`；可选块（`granularity_comparisons`、`*_legacy` 只读、R-2 `idempotency_records` 收紧、口令轮换、回滚）默认注释。
 > ② 交付 `database/fixtures/c_tc_uc12_{final,revision,role_cycle,empty_relations}.sql`（**自包含终态/前态**夹具，加载顺序 `schema_v2.sql → 00_seed_base.sql → 仅再加载其一`，不叠加 `a/a_prime/b/c_base`）；固定 id：`unique_relation_sets #701`（最终）/`#702`（修订）、`unique_relations #711–#713`、`export_snapshots #901`、`unique_proposition_sets #3/#4`、`unique_propositions #201–#205`（修订）、`idempotency_records K1/K7`；`b.sql`/`c_base.sql` 头注释同步（`c_base.sql` 原写“P3 夹具在本文件之上追加”已改为“单独加载”以免口径矛盾）。
@@ -105,7 +107,7 @@
 | P1 数据模型与基础设施（`D:730`） | ① `database/schema_v2.sql`（默认 27 表，`granularity_comparisons` 注释块保留）+ `database/schema_v2_optional_cache.sql`（启用后 28 表），与附录 B 逐表一致、显式 COLLATE、无额外列/对象；② 种子（§6.3 固定 id：admin `#1`、v1.2 指南 `#1`、要素类型 1–12、关系类型 1–5）；③ 备份/回滚脚本；④ 旧 12 表→目标迁移脚本 `01_users.sql`～`10_legacy_tables.sql` + `run_all.sql`（§5 顺序，可重复执行）；⑤ `verify_migration.sql` + 对账报告；⑥ 夹具 A/A′/B/C 与 `run_constraint_tests.py`、`tests/db` 门禁适配（qa owner）；⑦ `database/README.md`。**P1 期间 app 仍连旧库 `argument_annotator`，不切换 `DB_NAME`** | 迁移对账报告 0 差异（草稿归档/归档表计入）；8.1 P1 标志“迁移对账报告通过；旧标注数据只读可显示；v1.2 种子可查询”；MySQL 8.4.9 建表通过（目标 8.0.16+）；默认 27/启用 28 表断言；`run_constraint_tests.py` 全 PASS（已写未跑项按凭据标 BLOCKED） |
 | P2 状态机与服务层（`D:731`） | DB 不增表；补 `database/migrations/checks_p2.sql`（15 个 DocEvent / 9 态投影：`doc_state` 与 `tasks.status` 一致性检查；`ADJUDICATED/EXPORTED` 必有活动关系集与快照；悬空 active 指针（G9）与端点域自检；旧 12 表只读归档与 `*_legacy` 存在性）+ `database/migrations/checks_p2_selftest.sql`（合成状态流自检：事务内模拟 E01–E15 序列 + 4 负例，结束 `ROLLBACK`）；基线夹具 A′/B 按 P2 接口可复跑；旧 `tasks.js`/`annotations.js`/`adjudications.js` 旧接口 410 由 backend 负责 | `tasks.status` 投影与 `doc_state` 一致查询 0 违例（A01–A05）；B01–B14 活动指针/快照/悬空指针 0 违例；C01–C08 派生守卫在目标库与 A/A′/B 为 0（`c_base` 脏夹具按设计 C01=1、C03=2、C06=1）；D01 旧库 12 表仍在、D02 目标库 5 张 `*_legacy` 存在（测试库为 5 记 NOTE）；自检 27/27 步符合预期；旧 12 表只读归档仍在；**`DB_NAME` 切 `argument_annotator_v2` 与 backend P2 路由切换、`audit_logs` 旧路由读写改造（`admin.js`、`tasks.js`、`users.js`）同批窗口由 team-lead/backend 执行，db 不改 `server/`**；旧路由在新列生效前不得先切库 |
 | P3 硬校验/权限/快照/导出（`D:732`） | 不增表；`database/grants/app_account_grants.sql`：`laas_app@localhost` 与 `@127.0.0.1`（占位口令 `__APP_DB_PASSWORD__`）、v2 库 DML 授权、`audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`（SQL 落地须确保在 MySQL 权限模型下实际生效：无表级 deny 时改用逐表 GRANT 或等价写法，不能只依赖 schema 级 GRANT 后的表级 REVOKE，以实测 1142 为准）；补 TC-UC12-01～17 所需 C 类夹具 `fixtures/c_tc_uc12_*.sql`（含 `expert_referrals #71–#74` 各状态、`PENDING_RELABEL/TIE`、`legacy` 快照/修订 `#4`/`#702` 等）；`exports` 受控路径核对 | TC-UC12-01～17 DB 断言逐条可复现；应用账号对 `audit_logs`/`export_snapshots`/`exports` 实测 UPDATE/DELETE 返回 1142；`laas_app` 对 `argument_annotator` 无权限；BR-82 修订正向写入（`round6_ddl_execution.md:60`）；P3 里程碑与 backend 导出/权限/审计改造同批 |
-| P4 教学支持（`D:733`） | 新增 `database/teaching_schema.sql`（`teaching_*` 独立物理表，附录 B 未含，按附录 C-22（`D:984`）与 RID-F6-01～20 定义）+ 教学夹具；执行 `schema_v2_optional_cache.sql` 启用 `granularity_comparisons`（28 表）；站内通知消息表不进主文 28 表（`D:170`：P4 增设） | 教学表与生产结果表零外键交叉；教学数据不进入生产表；默认 27/启用 28 表切换可复验 |
+| P4 教学支持（`D:733`） | 新增 `database/teaching_schema.sql`（`teaching_*` 独立物理表，附录 B 未含，按附录 C-22（`D:984`）与 RID-F6-01～20 定义）+ 教学夹具；执行 `schema_v2_optional_cache.sql` 启用 `granularity_comparisons`（28 表）；站内通知消息表不进主文 28 表（`D:170`：P4 增设） | 教学表与生产结果表零外键交叉；教学数据不进入生产表；默认 27/启用 28 表切换可复验。**2026-12-31 状态：DB 侧已完成（T13，见 §9）**——`teaching_schema.sql`（15 表）与授权脚本 §4 已落盘并实跑；教学夹具未落（T13 仅 DDL+授权+核对），随 backend/qa P4 字段冻结后按需追加 |
 
 ## 5 迁移与对账方案
 
@@ -144,7 +146,7 @@
 
 ### 6.2 夹具与约束测试分工（DB-Q2 已裁决；`database/fixtures/` 独占，`tests/db/` 只做门禁/适配与生命周期）
 
-- `database/fixtures/`（db-migration owner）：`00_seed_base.sql`（只插夹具用户 `#8/#11/#12/#21/#31/#99`）、`a.sql`、`a_prime.sql`、`b.sql`、`c_base.sql`、`c_tc_uc12_*.sql`（纯数据 INSERT，不含 DDL、不含种子、不含 `USE`/`CREATE DATABASE`、不依赖 mysql `SOURCE`，整文件可直接由 mysql CLI 或 mysql2 `multipleStatements` 执行）；`run_constraint_tests.py` 为约束边界测试唯一实现（22 条正向 + N1–N13 + §6.4 新增 ①–⑫ + `REF-1364/1364b/1048/1265` 环境参考用例 + `JSON-0..JSON-3` `legacy-docs.sample.json` 校验，合计 55 例；⑬ 悬空指针归 `verify_migration.sql`）；退出码全 PASS 返回 0、任一 FAIL 非 0，输出逐例 `[PASS]/[FAIL]` 与末行 `ALL_PASS`/`SOME_FAILED`。
+- `database/fixtures/`（db-migration owner）：`00_seed_base.sql`（只插夹具用户 `#8/#11/#12/#21/#31/#99`）、`a.sql`、`a_prime.sql`、`b.sql`、`c_base.sql`、`c_tc_uc12_*.sql`、**`teaching_demo.sql`（P4 教学演示最小底座：班级/成员/知识点，纯数据 `INSERT IGNORE`，见 §9.5）**（纯数据 INSERT，不含 DDL、不含种子、不含 `USE`/`CREATE DATABASE`、不依赖 mysql `SOURCE`，整文件可直接由 mysql CLI 或 mysql2 `multipleStatements` 执行）；`run_constraint_tests.py` 为约束边界测试唯一实现（22 条正向 + N1–N13 + §6.4 新增 ①–⑫ + `REF-1364/1364b/1048/1265` 环境参考用例 + `JSON-0..JSON-3` `legacy-docs.sample.json` 校验，合计 55 例；⑬ 悬空指针归 `verify_migration.sql`）；退出码全 PASS 返回 0、任一 FAIL 非 0，输出逐例 `[PASS]/[FAIL]` 与末行 `ALL_PASS`/`SOME_FAILED`。
 - `tests/db/`（qa-verify owner）：`constraints.test.js` 只调用 `python database/fixtures/run_constraint_tests.py`（传环境变量）并按退出码/输出判定；`ddl-source.js`/`ddl.test.js` 读取 `database/schema_v2.sql`（token 替换库名）引导测试库并断言表数 27/28；`fixtures.js` 只做“重建 `argument_annotator_v2_test` → 加载 `00_seed_base.sql` + 指定基线 SQL → 暴露固定 id 映射 → `cleanup()`”；`tests/fixtures/baseline-{A,Aprime,B,C}.js` 仅 loader/适配，不再保留第二份数据定义。变更规则：新增/修改约束用例、夹具行、期望 errno 一律改 `database/fixtures/`；qa 发现覆盖缺口反馈 db 增补，不自行复制修正。
 - 生命周期边界：db 的 `run_constraint_tests.py` 自带引导与运行期生命周期——重建 `TEST_DB_NAME` 库、载入 `schema_v2.sql`+种子、加载所需 `00_seed_base.sql`/`a.sql` 等夹具、每用例在事务内执行并 `ROLLBACK`（或等价隔离）避免用例间污染、结束保持“schema+seed only”；不删除 `argument_annotator_v2_test` 以外任何库。qa 的 `tests/db/fixtures.js` 负责集成/HTTP 测试的整库重建或清空 + 基线加载 + `cleanup()`（按 FK 逆序清业务表或 drop/重建 `argument_annotator_v2_test` 并重置 `AUTO_INCREMENT`）；测试进程/CI/报告编排归 qa。
 
@@ -189,6 +191,8 @@
 - [ ] 旧数据只读展示字段可按 DB-Q4 查询：旧 final `doc_state IN (ADJUDICATED,EXPORTED)` 且两个 active 指针指向 FORM 集；`documents.reason_text` 由 `slice(reason_start,reason_end)` 派生；`text_length_utf16 = source_text.length`（样例 `documents #1` 为 33、`propositions #1001` slice 断言通过）；`relation_endpoints` 端点角色/type 正确；`export_snapshots.snapshot_json.legacy=true`；`exports` 任务级形 `manifest_json.legacy=true`/`file_path='legacy/<id>'`/`created_by` 回退 `#1`；`adjudications.legacy_decisions_json` 存在且拆 2 行 `SUBMITTED`；不伪造 `adjudication_items`；不建视图/触发器/存储过程。
 - [x] P3：`database/grants/app_account_grants.sql` 交付（`laas_app@localhost`、`laas_app@127.0.0.1`、占位口令、v2 库 DML；`audit_logs`/`export_snapshots`/`exports` 仅 SELECT/INSERT），实测越权 1142；C 类 `c_tc_uc12_*.sql` 覆盖 TC-UC12-01～17 DB 断言；`laas_app` 对 `argument_annotator` 无权限。
   - **2026-12-31 状态：已完成**（脚本与 4 个 P3 夹具落盘并实跑，见 §8 与 `database/reports/p3_grants_fixtures.md`）：`laas_app` 建号 + 常规表 DML + 受限三表 UPDATE/DELETE 实测 **1142** + 旧库/其他库 1142 + `SHOW GRANTS` 仅表级，均已实跑；R-2、`*_legacy`、`#702`、loader 口径按 lead 裁决落定。
+- [x] P4（DB 侧）：`database/teaching_schema.sql` 15 张 `teaching_*` 表落盘并实跑（教学↔生产零 FK 交叉、独立/反向/重复加载 rc=0、零视图/触发器/存储过程）；`schema_v2_optional_cache.sql` 核对 27→28（附录 B 口径，未改动）；授权脚本新增 15 表 CRUD 且 P3 三张只增表 1142 回归通过；**`fixtures/teaching_demo.sql` 教学演示最小底座已交付（§9.5）**；教学端到端不在本角色范围。
+  - **2026-12-31 状态：DB 侧已完成**（实跑结论见 §9 与 `database/reports/p4_teaching_schema.md`）；未验证项见 §9.4/§9.5。
 - [ ] 时序：P1 期间 app 仍连旧库；P2 `DB_NAME` 切 v2 与 backend 路由/审计改造同批（`checks_p2.sql` 同里程碑）；db 不修改 `server/`、`frontend/`、`docs/` 正文（本 spec 与 plan 除外）；提交统一由主 Agent 执行（`db-migration: <摘要>`），本角色不自行 amend/rebase/push。
 
 **风险**
@@ -265,3 +269,91 @@
 **遗留观察（不阻塞交付）**
 
 - 设计表 7-1 TC-06 的 `blockingItems` 示例写 `relationIds:[301,311]`、TC-09 写“#31 J 与 #32 M 并存”，而 `c_base.sql` 中 doc #42 的 `PENDING_RELABEL` 只有 `#301`（`#311` 属 doc #41/task #87），J/M 同在 av #31（`#303`/`#304`）；“PENDING_REMAP 仅 warnings”在 `c_base` 无 `proposition_mappings` 行时复现性偏弱（qa `fixtures.test.js` 已断言四个基线 `proposition_mappings=0`，db 不擅自加行）。如需精确复现，可由 db 追加 `c_tc_uc12_pending.sql` 变体，待 lead/qa 确认后再做。
+
+## 9 P4 交付与实跑记录（T13，2026-12-31）
+
+### 9.1 交付物（均在 `database/`）
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `teaching_schema.sql` | 15 张 `teaching_*` 表 DDL（`CREATE TABLE IF NOT EXISTS` 幂等；无视图/触发器/存储过程/事件/种子；表间 22 内部 FK、与生产表零 FK；含表清单/假设/核对 SQL 注释块） | 落盘 + 实跑通过 |
+| `schema_v2_optional_cache.sql` | 可选缓存第 28 表（与 `schema_v2.sql` 末段注释块逐字一致） | **未改**；核对 27→28 通过 |
+| `grants/app_account_grants.sql` | 新增 §4（15 张 `teaching_*` 逐表 CRUD，两 host）；原 §4 可选块顺延 §5 并增 §5.2 教学可选收紧 | 落盘 + 实跑通过（3 次幂等） |
+| `README.md` | §1 文件清单、§3.10 命令、§11.1 权限表/交叉引用更新、新增 §12（表清单/隔离/假设/加载顺序/计数/核对 SQL/授权变更/实跑） | 已更新 |
+| `reports/p4_teaching_schema.md` | P4 实跑报告（表/约束统计、24 例探针、计数矩阵、权限矩阵、假设与未验证项；§6 为 2026-12-31 追加的教学演示夹具实跑） | 已落盘（入库） |
+| `fixtures/teaching_demo.sql` | **2026-12-31 追加**：P4 教学演示/测试最小底座（班级 `#1/#2`、成员 `#1–#8`、知识点 `#1–#5`；纯数据 `INSERT IGNORE` 可重复加载；§9.5） | 落盘 + 实跑通过 |
+| `docs/specs/db-migration.md`、`docs/plans/db-migration.md` | 本记录与 T13/M6 状态 | 已更新 |
+
+### 9.2 表清单与口径（15 张，附录 B 28 表之外）
+
+`teaching_classes`、`teaching_class_members`、`teaching_knowledge_points`、`teaching_exercises`、`teaching_exercise_items`、
+`teaching_item_knowledge_points`、`teaching_publications`、`teaching_result_sets`、`teaching_propositions`、`teaching_relations`、
+`teaching_relation_endpoints`、`teaching_layouts`、`teaching_comparisons`、`teaching_diff_items`、`teaching_reviews`。
+（表名/用途/约束逐表见 `database/README.md` §12.1；结构统计：PK 15、UNIQUE 24、FK 22（全部教学表间）、CHECK 24。）
+
+**设计未冻结处的假设（按 RID-F6-01～20 最小集；如需调整由 lead 裁决后改脚本，附录 B 契约不受影响）**：
+1. 表名沿用设计 `round3_R2_领域建模者.md:351` 教学子域命名 + 最小补充 5 表（classes/class_members/knowledge_points/item_knowledge_points/reviews）；后端 API `practice` 即 `teaching_exercises`。
+2. 标准答案与学生作答同表 `teaching_result_sets(result_kind)`（SRS B.1/B.2“结构相同、用途不同”）；生效标准答案唯一由生成列 `effective_flag` + `uk_trs_item_effective` 兜底。
+3. 机器不产出分数/对错：`teacher_score`（0–100）/`teacher_grade`/`teacher_comment` 仅在 `teaching_comparisons`（当前生效）与 `teaching_reviews`（append-only 留痕，含 `adjustments_json`）；机器侧仅 `diff_count`/`machine_stats_json`/`granularity_hint_json`（`blocking:false`）。
+4. `diff_type` 7 值：`MISSING`/`EXTRA`/`PROPOSITION_BOUNDARY`/`PROPOSITION_LABEL`/`RELATION_TYPE`/`RELATION_DIRECTION`/`RELATION_NESTING`（MISSING=标准有学生缺、EXTRA=学生多标；对象列非空性由 `chk_tdi_objects` 强约束）。
+5. `teaching_exercises.class_id` 单班归属（与 `docs/specs/backend-modules.md` §2.2(g) `classId` 一致）；`teaching_publications(exercise_id,class_id)` 唯一支撑重复发布幂等，`publication_id` 进结果集支撑班级隔离。
+6. `teaching_classes`/`teaching_class_members`/`teaching_reviews` 的“只读缓存/只增留痕”为服务层规则，DB 权限按常规 CRUD（需收紧时启用授权脚本 §5.2）。
+7. 站内通知消息表（D:170）属 kernel/notify，不在本脚本；教学夹具不在 T13（约束边界用 24 例事务内探针验证，未落夹具以免与 qa `fixtures/` 纯数据校验冲突）。
+8. 教学表与生产表**零 FK**：生产对象引用一律“逻辑引用”列（`users.id`、`documents.id`、`guideline_versions.id`、`guideline_element_types.id`、`guideline_relation_types.id`、`task_documents.id`），由服务层按 D-12 校验；教学数据默认不回流（无反向指针/触发器）。
+
+### 9.3 计数与加载口径
+
+- 附录 B 表（不含 `teaching_*`、`*_legacy`）：`schema_v2.sql` **27**；+`schema_v2_optional_cache.sql` **28**（含 `granularity_comparisons`）。
+- 含教学表库内总数：27+15=**42**；28+15=**43**；已迁移目标库（另 5 张 `*_legacy`，含 `teaching_practices_legacy`）=**47**（启用缓存 48）。
+- **`teaching_*` 不计入附录 B 27/28 断言**；统计教学表须 `table_name LIKE 'teaching\_%' AND table_name NOT LIKE '%\_legacy'`（`teaching_practices_legacy` 也以 `teaching_` 开头）。
+- 加载顺序：`schema_v2 → [optional cache] → teaching_schema → grants`；`teaching_schema` 与 `schema_v2` 零依赖（先/后/独立加载均 rc=0 已验）。
+- `schema_v2_optional_cache.sql` 无 `IF NOT EXISTS`（与 `schema_v2.sql` 注释块逐字一致，未改）：重复执行报 1050 属预期；`granularity_comparisons` 授权留在授权脚本 §5.1 注释块（表存在时才可 GRANT，否则 1146）。
+
+### 9.4 实跑结论与未验证项
+
+实跑（MySQL 服务端 26.7.0 / 客户端 8.4.9；shard `argument_annotator_v2_dbwork_test` + 目标库 `argument_annotator_v2`；未触碰 `argument_annotator_v2_test`）：
+`teaching_schema.sql` 27→42、重复加载 rc=0、反向加载 15→42、可选缓存 43（附录 B 28）、零跨表 FK 0、15 表全部 InnoDB+`utf8mb4_unicode_ci`、视图/触发器/routines 0；
+24 例约束探针（1062×5、3819×15、1452×3、1451×1 等）全部符合预期、`ROLLBACK` 后 0 残留；目标库 additive 32→47 且既有数据行数不变、教学表 0 行；
+授权脚本 3 次 rc=0、每 host `TABLE_PRIVILEGES` 162 行/42 表、`SHOW GRANTS` 43 行、教学表 SELECT/UPDATE/DELETE 15/15 与事务内 INSERT 通过、
+P3 三张只增表 UPDATE/DELETE 6 条 1142、`teaching_practices_legacy`/旧库 1142、`CREATE TABLE`/`GRANT` 1142、其他 19 账号 `SHOW GRANTS` diff 空。
+详见 `database/reports/p4_teaching_schema.md`。
+
+**未验证 / 后续**：① 未在 MySQL 8.4.9 服务端复跑（服务端 26.7.0；仅用 8.0.16+ 特性）；② 教学演示夹具已于 2026-12-31 追加交付（§9.5，仅最小底座；练习及下游由 API 创建），**教学端到端（HTTP/UI）仍属 backend/qa**；若测试库同时加载 `teaching_schema.sql`，统计附录 B 表须排除 `teaching_%`、统计教学表须同时排除 `%_legacy`（§9.3）；③ `diff_type`/`item_type`/`status`/`source` 等枚举为未冻结口径的最小假设，backend P4 冻结 DTO/bizCode 后如有偏差由 lead 裁决改本脚本；④ 站内通知消息表（D:170）与目标库可选缓存启用（含 §5.1 授权）未做，按 lead/backend P4 排期。
+
+### 9.5 教学演示/测试夹具 `fixtures/teaching_demo.sql`（2026-12-31 追加）
+
+**交付**：`database/fixtures/teaching_demo.sql`（纯数据 3 条 `INSERT IGNORE INTO`：`teaching_classes` 2 + `teaching_class_members` 8 + `teaching_knowledge_points` 5；
+无 DDL/种子/`USE`/`CREATE DATABASE`/UPDATE/DELETE/`SET FOREIGN_KEY_CHECKS=0`；不写生产表；不写 `teaching_exercises` 及下游；不改 `teaching_schema.sql`、不改授权脚本）。
+
+**加载顺序**（测试/分片库；`schema_v2.sql` 与 `teaching_schema.sql` 需 token 替换库名）：
+`schema_v2.sql`（27 表 + 种子 admin `#1`）→ `teaching_schema.sql`（+15 → 42 表）→ `fixtures/00_seed_base.sql`（夹具用户 `#8/#11/#12/#21/#31/#99`）→ `fixtures/teaching_demo.sql`。
+顺序理由：`teaching_class_members.user_id` 是逻辑引用 `users.id`（教学表对 `users` 无 FK、DB 不拦悬空），缺前置会让成员行悬空、后端 `findTeachingUser` 直接 401。
+本夹具与 A/A′/B/C/`c_tc_uc12_*` 分写不同表域、**无 id 冲突**，可共存；加载后表数 42（附录 B 27 不变）。
+
+**固定 id 与跨班布局**：
+
+| 对象 | 固定 id / 值 |
+|---|---|
+| 班级 | `#1` `EXT-CLASS-2026-A`（term `2026-2027-1`）、`#2` `EXT-CLASS-2026-B`（`2026-2027-2`） |
+| 成员（class, user, role） | `#1`(1,21,teacher)、`#2`(1,1,teacher)、`#3`(1,8,student)、`#4`(1,11,student)、`#5`(1,12,student)、`#6`(2,1,teacher)、`#7`(2,31,student)、`#8`(2,99,student) |
+| 学生名册数 | class 1 = 3（`#8/#11/#12`）、class 2 = 2（`#31/#99`）（参与率分母 `CLASS_ROSTER`） |
+| 知识点 | `#1 KP-GF`(GF/EASY)、`#2 KP-GM`(GM/MEDIUM)、`#3 KP-SM`(SM/MEDIUM)、`#4 KP-SF`(SF/EASY)、`#5 KP-GM-L`(GM-L/HARD) |
+
+**场景**：教师跨班 403（`#21` 仅 class 1 教师 → class 2 `NOT_CLASS_TEACHER`）；学生跨班 403（`#8/#11/#12`→class 2、`#31/#99`→class 1，`NOT_IN_CLASS`）；
+角色不符（`#21` 打学生端点 `NOT_STUDENT`、`#8` 打教师端点 `NOT_TEACHER`）；本班教师（`#21`→c1、`#1`→c1+c2）；本班学生作答（c1 的 `#8/#11/#12`、c2 的 `#31/#99`）。
+**取舍**：admin `#1` 同任两班教师（演示/管理员不被 403 锁死），故教师跨班仅单向可测；如需双向另造教师账号或临时删成员 `#2`。
+
+**实跑**（MySQL 服务端 26.7.0 / 客户端 8.4.9；分片库 `argument_annotator_v2_dbwork_test`；**未触碰 `argument_annotator_v2_test`**）：
+四步加载全 rc=0；`classes=2 / members=8 / kps=5`，`teaching_exercises` 及下游全 0；class 1 `teachers=2/students=3`、class 2 `teachers=1/students=2`；
+8 成员全部命中 `users` 且 `users.teaching_role = member_role`（0 行不一致）；5 个 `element_type_code` 全部命中指南 v1.2 code；
+重复加载 rc=0（仅 15 条 `1062` `INSERT IGNORE` 警告）；先插 1 条 `teaching_exercises`(class 1) 再重载 rc=0 且该行保留；
+纯数据扫描（qa 同正则，去注释）0 命中、3 条语句均 `INSERT IGNORE INTO`；5 例约束探针（重复 `external_class_id`/同班同用户/重复 `kp_code` → 1062、非法 `member_role` → 1265、不存在 `class_id` → 1452）全部符合且不留行；
+分片库收尾 42 表 + 夹具行在位（`exercises=0`，自增 classes=3/members=9/kps=6）。
+
+**授权脚本复核**：`grants/app_account_grants.sql` **§4 已含 15 张 `teaching_*` 逐表 CRUD**（两 host 各 15 条 = 30 条，T13 已交付实跑）；
+静态核对 `teaching_schema.sql` 15 表 ↔ §4 表集合缺 0/多 0，权限集恒为 `SELECT, INSERT, UPDATE, DELETE`，`__APP_DB_PASSWORD__` 占位仍 6 处；
+在线只读核对目标库 `argument_annotator_v2` 的 `TABLE_PRIVILEGES`：两 host 各 60 行/15 表、`laas_app` 共 42 表（27+15）。
+**结论：无需改授权脚本**；`docs/specs/backend-modules.md` §10.4 “未含 `teaching_*`”属过期描述，由 backend/lead 决定是否回写（本角色不改该正文）。
+
+**未验证 / 后续**：① 夹具仅最小底座，**未预置练习及下游**（有意：由 qa/演示经 HTTP API 创建，避免与 API 自增 id/状态机抢数据）；② 本角色**未改 `tests/`**——qa 是否把 `teaching_schema.sql` + `teaching_demo.sql` 纳入 `tests/db/bootstrap.js`/`fixtures.js` 与 `tests/fixtures/ids.js` 由 qa/lead 决定（加载后表数 42，qa 既有 27/28 断言发生在教学加载之前，不受影响）；③ 未做教学 HTTP/UI 端到端（backend/qa 范围）。
+
