@@ -18,6 +18,11 @@
 | `fixtures/a_prime.sql` | 基线 A′（关系裁定草稿 + 代理对样例，自包含 A 全量行） |
 | `fixtures/b.sql` | 基线 B（A′ + 草稿布局，自包含） |
 | `fixtures/c_base.sql` | 基线 C（脏/边界：PENDING_RELABEL/TIE、J/M 并存、空关系声明、专家裁决四态、#31 兼任成员行、无 FORM 集） |
+| `fixtures/c_tc_uc12_final.sql` | **P3**：TC-UC12 正向终态（`unique_relation_sets #701`、`unique_relations #711–#713`、`export_snapshots #901`、`#55 SUBMITTED`、幂等 K1）；**自包含**，不叠加基线 |
+| `fixtures/c_tc_uc12_revision.sql` | **P3**：TC-UC12-13 BR-82 修订终态（`#3 SUPERSEDED`、`#4 FORMED`、`unique_propositions #201–#205`、修订映射 5 行、`unique_relation_sets #702`、`#901`、幂等 K7）；**自包含** |
+| `fixtures/c_tc_uc12_role_cycle.sql` | **P3**：TC-UC12-04c 角色图成环（仅 `BR-87.ROLE_GRAPH` 失败；3 命题/3 关系闭环，图元数一致无孤立节点）；**自包含** |
+| `fixtures/c_tc_uc12_empty_relations.sql` | **P3**：TC-UC12-05a/05b 空关系（关系候选集为空、#55 DRAFT、5 命题图元 0 关系图元）；**自包含** |
+| `grants/app_account_grants.sql` | **P3**：应用账号 `laas_app@localhost` / `@127.0.0.1` 逐表授权（口令占位 `__APP_DB_PASSWORD__`；`audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`） |
 | `fixtures/run_constraint_tests.py` | 约束边界测试**唯一实现**（55 例：正向夹具 8 + N1–N13 16 + ①–⑫ 22 + 参考 4 + `legacy-docs` JSON 校验 4；退出码 0/非 0；末行 `ALL_PASS`/`SOME_FAILED`） |
 | `fixtures/legacy-docs.sample.json` | **FE-Q4/DB-Q4 旧文书回归样例**（3 份：普通多段 / 含 emoji 代理对 / 连续空行与连续空格；纯 JSON、不写库；`run_constraint_tests.py` 的 `JSON-0..JSON-3` 校验可解析与 UTF-16 切片回环一致） |
 | `migrations/00_preflight.sql` | 旧库只读预检（26 项 + 2 张明细表） |
@@ -30,10 +35,10 @@
 | `migrations/99_rollback.md` | 备份/回滚/演练说明 |
 | `migrations/sample_old_data.sql` | **仅本地演练**：旧库合成样例数据（不进生产；用于迁移/对账实跑） |
 | `reports/reconciliation.md` | P1 迁移对账与幂等演练报告（实跑结论） |
+| `reports/p3_grants_fixtures.md` | **P3** 授权脚本与 `c_tc_uc12_*` 夹具的实跑验证报告（授权建号/权限矩阵/越权 1142 实测、夹具断言、lead 裁决落点与遗留项） |
 | `reports/preflight_*.txt`、`reports/verify_*.txt`、`backup/` | 运行产物，**不进 git**（见 `database/.gitignore`） |
 
-> P3/P4 交付（`grants/app_account_grants.sql`、`fixtures/c_tc_uc12_*.sql`、`teaching_schema.sql`）不在 P1 范围，
-> 尚未落盘；P2 的 `migrations/checks_p2.sql` 与自检脚本已落盘（见 §10）。
+> P3（`grants/app_account_grants.sql`、`fixtures/c_tc_uc12_*.sql`）已落盘（见 §11）；P4（`teaching_schema.sql`）尚未落盘。
 
 ## 2 环境变量
 
@@ -259,3 +264,95 @@ SELECT id, rel_code, dedup_key, status, status_reason FROM relations WHERE statu
 - 实跑结论：**27/27 步符合预期**（`S00`–`S21` 与 `FINAL` 零违例，`N1`–`N4` 按预期报出违例），`ROLLBACK` 后测试库仍为 schema+seed+`00_seed_base`。
 - **待联合验证**（不在本脚本可独立覆盖范围）：15 DocEvent 的真实守卫与非法迁移 409、`WorkflowPort.apply` 同事务投影写入、
   旧 `audit_logs` 读写改造、`DB_NAME=argument_annotator_v2` 切库窗口——须在 backend P2 路由切换同批与 team-lead 联合验收（db 不改 `server/`）。
+
+## 11 P3 应用账号授权与 TC-UC12 夹具（T12）
+
+### 11.1 `grants/app_account_grants.sql`（应用账号 `laas_app`）
+
+| 项 | 口径 |
+|---|---|
+| 账号 | `'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'`（两个 host 同时建） |
+| 口令 | 占位符 **`__APP_DB_PASSWORD__`**（真实口令不入库、不提交）；脚本文件内必须保留占位符 |
+| 常规表（24 张） | `SELECT, INSERT, UPDATE, DELETE`（逐表 GRANT）：`users`、`documents`、`guideline_versions`、`tasks`、`task_documents`、`task_document_members`、`unique_proposition_sets`、`guideline_element_types`、`unique_propositions`、`annotation_versions`、`propositions`、`guideline_relation_types`、`relations`、`relation_endpoints`、`unique_relation_sets`、`unique_relations`、`unique_relation_endpoints`、`unique_proposition_revisions`、`adjudications`、`adjudication_items`、`proposition_mappings`、`diagram_layouts`、`expert_referrals`、`idempotency_records` |
+| 只增表（3 张） | **仅 `SELECT, INSERT`**：`audit_logs`（只增不改）、`export_snapshots`（冻结不改）、`exports`（只增不改不删） |
+| 不授 | schema 级通配 `argument_annotator_v2.*`、任何 DDL/GRANT/FILE/SUPER 全局权限、旧库 `argument_annotator.*` 与其他库 |
+| 不改动 | root、`laas_dev` 等既有账号；不 DROP USER |
+| 可选（默认注释） | P4 `granularity_comparisons`（表存在时才可 GRANT）、`*_legacy` 只读归档表、R-2 `idempotency_records` 收紧、口令轮换、回滚 |
+| 已裁决（2026-12-31，lead） | **R-2：`idempotency_records` 保持常规表权限（不收紧，留作 P4/后续可选项）**；**`*_legacy` 保持零权限（不授 `SELECT`）**；认证插件用服务端默认（`caching_sha2_password`）；夹具占位哈希口径保留 |
+
+**为什么必须逐表 GRANT**：MySQL 没有“表级 deny”。先 `GRANT … ON argument_annotator_v2.*` 再
+`REVOKE UPDATE, DELETE ON argument_annotator_v2.audit_logs` 只会移除“显式授予过”的权限，schema 级继承来的
+UPDATE/DELETE 仍在，越权仍可成功。因此脚本① 不做 schema 级 GRANT，② 逐表精确授权，使受限表的 UPDATE/DELETE 返回 **1142**。
+
+```bash
+# 执行（仓库根）：需具备 CREATE USER + GRANT OPTION 的管理员账号（本地为 root 或等价账号），不是应用运行凭据
+set -a; . ./database/.env; set +a
+sed "s/__APP_DB_PASSWORD__/${APP_DB_PASSWORD}/g" database/grants/app_account_grants.sql \
+  | mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u <admin_user> -p --default-character-set=utf8mb4
+```
+
+授权后验证（`APP="mysql -h $MYSQL_HOST -P $MYSQL_PORT -u laas_app -p<app_pwd> --default-character-set=utf8mb4"`）：
+
+| 验证 | SQL | 期望 |
+|---|---|---|
+| 常规表可读写 | `SELECT COUNT(*) FROM argument_annotator_v2.users;` | 成功（返回行数） |
+| 常规表可 UPDATE | `UPDATE argument_annotator_v2.users SET display_name=display_name WHERE id=1;` | 成功（0 行变更亦算成功，无 1142） |
+| `audit_logs` 只增 | `INSERT INTO argument_annotator_v2.audit_logs (event_type,action,result) VALUES ('GUIDELINE','verify.probe','SUCCESS');` | 成功（验证后由管理员清理该行） |
+| `audit_logs` 不可改/删 | `UPDATE … audit_logs …` / `DELETE FROM … audit_logs …` | **1142** |
+| `export_snapshots` 不可改/删 | `UPDATE … export_snapshots …` / `DELETE FROM … export_snapshots …` | **1142** |
+| `exports` 不可改/删 | `UPDATE … exports …` / `DELETE FROM … exports …` | **1142** |
+| 旧库无权限 | `SELECT COUNT(*) FROM argument_annotator.users;` | **1142** |
+| 授权清单 | `SHOW GRANTS FOR CURRENT_USER();` | 只有 `argument_annotator_v2.<表>` 的表级授权，无 `*.*` 全局权限 |
+| 备份/回滚 | 见脚本末 §4.5 `REVOKE ALL … / DROP USER …` | 回滚后账号不再可连 |
+
+> **2026-12-31 实跑结论（本机 MySQL 26.7.0，root 执行脚本、laas_app 逐项验证）**：以上各行**全部符合**——
+> 建号 2 个 host；连续 3 次执行脚本 rc=0（幂等、`REVOKE ALL … FROM` 不报错）；常规表 4 种 DML 通过；
+> `audit_logs`/`export_snapshots`/`exports` 的 SELECT/INSERT 通过、**UPDATE/DELETE 6 条全部 1142**；
+> `lab6` / `northwind` / `argument_annotator` / `argument_annotator_v2_test` 均 1142、`USE argument_annotator` 1044；
+> `CREATE TABLE`/`DROP TABLE`/`GRANT`/`CREATE DATABASE`/`CREATE USER` 分别 1142/1142/1142/1044/1227；
+> 权限清单：每账号 `TABLE_PRIVILEGES` 102 行 / 27 表（24×4 + 3×2），`SCHEMA_PRIVILEGES` 0 行、`USER_PRIVILEGES` 仅 `USAGE`；
+> 执行前后其他 19 个账号的 `SHOW GRANTS` 快照 **diff 为空**（未影响任何既有账号/角色）。
+> 详见 `reports/p3_grants_fixtures.md` §2.3。注意：本机（Windows、`named_pipe=0`）TCP 连接（`-h 127.0.0.1` 与
+> `-h localhost`）均由 `'laas_app'@'127.0.0.1'` 匹配；`'laas_app'@'localhost'` 已建且授权清单逐项一致，
+> 供 socket/named-pipe 或服务端解析为 `localhost` 的场景使用。
+
+### 11.2 P3 夹具 `fixtures/c_tc_uc12_*.sql`（TC-UC12 各变体）
+
+`schema_v2.sql` → `00_seed_base.sql` → **仅再加载**下列之一（**自包含终态**：不叠加 `a`/`a_prime`/`b`/`c_base`）：
+
+```bash
+mysql ... --default-character-set=utf8mb4 argument_annotator_v2_test < database/fixtures/00_seed_base.sql
+mysql ... --default-character-set=utf8mb4 argument_annotator_v2_test < database/fixtures/c_tc_uc12_final.sql   # 或其余三个之一
+```
+
+| 文件 | 覆盖 TC | 状态要点 | 固定 id |
+|---|---|---|---|
+| `c_tc_uc12_final.sql` | TC-UC12-02 / 03（终态断言参照）、TC-UC12-12 / 15 前置、TC-UC14-12 前置 | `task_documents #42` `ADJUDICATED` v9、`tasks #88` `ADJUDICATED`、`adjudications #55` `SUBMITTED` v2、`unique_relation_sets #701` `FORMED`（基线 `#3`）、`unique_relations #711–#713`、7 条 `unique_relation_endpoints`（`unique_proposition_id ∈ #101–#105`、`#712` 嵌套 `child_unique_relation_id=#711`）、`export_snapshots #901`、`adjudication_items` 3 行 `AUTO_PASS`、`idempotency_records` 1 行（`K1`）、`audit_logs` 1 行 `SUCCESS`、`diagram_layouts(UNIQUE_RELATION_SET,#701)` | `#701`、`#711–#713`、`#901` |
+| `c_tc_uc12_revision.sql` | TC-UC12-13（BR-82 修订终态） | `unique_proposition_sets #3` `SUPERSEDED`（保留）+ `#4` `FORMED`（`revision_no=2`、`supersedes_set_id=#3`）、`unique_propositions #201–#205`（`#202` `RELABELED`）、`unique_proposition_revisions` 5 行、个人 `relation_endpoints` 仍指 `#101–#105`、`relations #301/#303/#311` 已清零（`#301/#303` `ACTIVE`、`#311` `REJECTED`、`#302/#312` `ACTIVE` 键不变）、`unique_relation_sets #702`（基线 `#4`）、`unique_relations #711–#713`、7 条端点（`baseline_prop_set_id=#4`、`#201–#205`）、`export_snapshots #901`、`adjudication_items` 4 行（含 2 条 `RESOLVE_RELABEL`）、`idempotency_records`（`K7`）、`audit_logs` 4 行（`revise-propositions`/`rejected`/`draft`/`submit`） | `#3`、`#4`、`#702`、`#711–#713`、`#901` |
+| `c_tc_uc12_role_cycle.sql` | TC-UC12-04c（仅 `BR-87.ROLE_GRAPH` 失败） | `task_documents #42` `RELATION_ADJUDICATING` v8、`adjudications #55` `DRAFT` v1、`unique_proposition_sets #3` 只含 3 条命题（`#101–#103`）、两版本各有 `A(p1,p2)`/`S(p2,p3)`/`S(p3,p1)`（角色图闭环 p1→p2→p3→p1）、草稿布局 3 命题图元 + 3 关系图元无孤立节点；无唯一关系集/快照/幂等行 | `#88`、`#42`、`#55` |
+| `c_tc_uc12_empty_relations.sql` | TC-UC12-05a / 05b（空关系未声明 / 显式声明） | `task_documents #42` `RELATION_ADJUDICATING` v8、`adjudications #55` `DRAFT` v1、`unique_proposition_sets #3` + `#101–#105`、`annotation_versions #31/#32` `SUBMITTED` 但**零 `relations` 行**、草稿布局 5 命题图元 + 0 关系图元 | `#88`、`#42`、`#55` |
+
+口径与注意事项：
+
+1. **自包含**：四个 P3 夹具都自带全部业务行（含 `documents #1`/`tasks #88`/`task_documents #42`），
+   因此**不能**与 `a.sql`/`a_prime.sql`/`b.sql`/`c_base.sql` 叠加加载（会撞主键）；
+   qa `tests/db/fixtures.js` 的 `setup(baseline, { variant })` 目前把 variant 追加在基线之后，
+   P3 变体需按“仅 `00_seed_base.sql` + 变体”加载（见 `reports/p3_grants_fixtures.md` 的协调项）。
+2. **终态而非前态**：`c_tc_uc12_final.sql` / `c_tc_uc12_revision.sql` 是“提交成功之后”的 DB 终态（相机快照），
+   HTTP 前的初始状态仍用 `a_prime.sql` / `b.sql`（A′/B 基线）。
+3. **占位哈希**：`idempotency_records.request_hash`、`export_snapshots.content_hash`、`diagram_layouts.diagram_hash` 为固定
+   占位 64 hex（真实值分别由服务端 `sha256(canonical(operatorId+route+body))`、`SnapshotService`、
+   `DiagramConsistencyChecker` 计算）。用夹具做“同幂等键重放 `replayed:true`”时，需 qa 以 `applySql` 覆写为实际请求 hash，
+   或改用串行 HTTP 前置重建；夹具保证的是“唯一关系集/快照/幂等各恰 1 行”的计数与状态口径。
+4. **修订夹具的两处取值**（已登记，见 spec §7）：
+   - 唯一关系集 id 取 `#702`（`spec §6.3`「修订集 #4/#702」与 qa `tests/fixtures/ids.js` 的
+     `REVISION_UNIQUE_RELATION_SET_ID=702`）；设计表 7-1 TC-UC12-13 ④ 写 `#701`，两者是各自独立加载的终态夹具；
+   - 修订后的 `p2` 边界取 `[5,15)`（设计表 7-1 示例请求 `start:120,end:186` 超出 `documents #1` 的 33 码元），
+     `chk_up_range`（`end_index > start_index`）成立。
+5. **不含 legacy 快照**：`snapshot_json->>'$.legacy'=true` 的旧 final 快照属 P1 迁移产物（`05_legacy_final.sql`），
+   P3 夹具不含；`*_legacy` 归档表亦不属夹具。
+
+实跑结论（本机 MySQL 服务端 **26.7.0** / 客户端 8.4.9，shard 库 `argument_annotator_v2_dbwork_test`）：
+四个夹具逐一在“schema_v2（27 表）+ `00_seed_base.sql`”之上加载**均 0 报错**，关键 id/状态断言逐条符合；
+`migrations/checks_p2.sql` 在四个夹具上 **A/B/C 与 S01/S02 全 0**，仅 `D02`/`S04`=5（`NOTE`，夹具库未迁移属正常）。
+授权脚本已实跑通过（建号 + 幂等 + 各权限矩阵 + 越权 1142，见 §11.1 实跑结论与 `reports/p3_grants_fixtures.md`）。

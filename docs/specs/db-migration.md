@@ -1,6 +1,11 @@
 # db-migration 工作 spec（数据库与迁移）
 
 > 角色：项目级智能体 `db-migration`；约束来源：`.codebuddy/agents/db-migration.md`；日期：2026-12-28。
+> 修订记录（2026-12-31，r4，P3/T12 交付与实跑）：
+> ① 交付 `database/grants/app_account_grants.sql`：`'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'` 建号（口令占位 `__APP_DB_PASSWORD__` 保留在脚本内），**逐表 GRANT** 落地 24 张常规表 `SELECT,INSERT,UPDATE,DELETE` + 3 张只增表 `audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`；不做 schema 级通配授权（MySQL 无表级 deny，schema 级 GRANT 后表级 REVOKE 无效），不授 DDL/GRANT/FILE/SUPER、不授旧库 `argument_annotator`、不改 root/`laas_dev`；可选块（`granularity_comparisons`、`*_legacy` 只读、R-2 `idempotency_records` 收紧、口令轮换、回滚）默认注释。
+> ② 交付 `database/fixtures/c_tc_uc12_{final,revision,role_cycle,empty_relations}.sql`（**自包含终态/前态**夹具，加载顺序 `schema_v2.sql → 00_seed_base.sql → 仅再加载其一`，不叠加 `a/a_prime/b/c_base`）；固定 id：`unique_relation_sets #701`（最终）/`#702`（修订）、`unique_relations #711–#713`、`export_snapshots #901`、`unique_proposition_sets #3/#4`、`unique_propositions #201–#205`（修订）、`idempotency_records K1/K7`；`b.sql`/`c_base.sql` 头注释同步（`c_base.sql` 原写“P3 夹具在本文件之上追加”已改为“单独加载”以免口径矛盾）。
+> ③ 实跑（本机 MySQL 服务端 26.7.0、客户端 8.4.9、shard 库 `argument_annotator_v2_dbwork_test`，未触碰 `argument_annotator_v2_test`）：四个夹具逐一加载 0 报错，关键 id/状态断言符合；`checks_p2.sql` 在四个夹具上 A/B/C 与 S01–S03 全 0，仅 `D02`/`S04`=5（`NOTE`）。授权脚本**静态核对通过**（27 表全覆盖、仅 3 张受限表）；2026-12-31 经 lead 授权本地 `root@localhost` 补跑**建号 + 权限矩阵全部通过**：连续 3 次执行 rc=0（幂等）、两 host 账号建立、每账号 `TABLE_PRIVILEGES` 102 行/27 表（24×4+3×2，`SUM(UPDATE|DELETE)=48`）、`SCHEMA_PRIVILEGES` 0 行、`USER_PRIVILEGES` 仅 `USAGE`、常规表 4 种 DML 通过、`audit_logs`/`export_snapshots`/`exports` 的 UPDATE/DELETE **6 条全部 1142**、`argument_annotator`/`lab6`/`northwind`/`argument_annotator_v2_test` 均 1142（`USE argument_annotator` 1044）、`CREATE TABLE`/`DROP TABLE`/`GRANT`/`CREATE DATABASE`/`CREATE USER` 分别 1142/1142/1142/1044/1227、事务内真实写入+`ROLLBACK` 无残留、其他 19 个账号 `SHOW GRANTS` 快照 diff 为空。
+> ④ lead 2026-12-31 裁决已落：**R-2**——`idempotency_records` 在 P3 保持常规表权限（不收紧，脚本 §4.2 留作 P4/后续可选项）；**`*_legacy` 保持零权限**（不授 `SELECT`，§4.3 备用）；**修订终态唯一关系集沿用 `#702`**（与 qa `ids.js` 的 `REVISION_UNIQUE_RELATION_SET_ID=702` 及本 spec §6.3 一致；设计表 7-1 TC-UC12-13 ④ 的 `#701` 属待回写文案，由 docs（T8）对齐，夹具不改）；**qa loader**——保持自包含终态口径（`00_seed_base.sql` + 单个 `c_tc_uc12_<variant>.sql`，不叠加基线），由 lead 转告 qa 改 `tests/db/fixtures.js`，db 不改 `tests/`；**认证插件**保持服务端默认（`caching_sha2_password`，`mysql2` 可用）；**占位哈希**口径保留（qa 以参数化 `applySql` 覆写或串行 HTTP 前置）。详见 `database/reports/p3_grants_fixtures.md`。
 > 修订记录（2026-12-31，r3）：按 team-lead 2026-12-31 裁决与 P1 实跑复核修正——① **R-DB-01**：`propositions #1001` 由 `[4,12)` 固定为 **`[4,13)`**（`slice(4,13)==='，被告应当支付欠款'`；原 `[4,12)` 仅 8 个 UTF-16 码元、与 9 字期望串数学上不可能同时成立），`documents #1` 仍为 33 码元，夹具与 `database/README.md` 同步；② 新增 `database/fixtures/legacy-docs.sample.json`（FE-Q4/DB-Q4 旧文书回归样例：普通多段 / 含代理对 / 含连续空行与连续空格 3 份，字段 `documentId/docCode/title/sourceText/textLengthUtf16/reasonStart/reasonEnd/propositions/relations/taskId/taskDocumentId/docState` + `knownDrift`），其 UTF-16 切片回环校验纳入 `run_constraint_tests.py` 的 `JSON-0..JSON-3`（约束测试合计 55 例）；③ P1 实跑记录：MySQL 26.7.0（客户端 8.4.9，`sql_mode` 含 `STRICT_TRANS_TABLES`）、默认 27 / 启用 28 表、与附录 B `information_schema` 逐项 0 差异（唯一差异为按 Q-DB-07 显式 `utf8mb4_unicode_ci`）、对账 46 项全 `OK`、迁移二次执行 0 新增、清库重放两轮计数与抽样 SHA2 一致、备份还原 `RESTORE_VERIFY_OK`；④ 环境差异登记：本机 MySQL 26.7.0 上 **ENUM 且 NOT NULL 无默认值**列（如 `audit_logs.event_type`）缺列**不报 1364**而静默取枚举首值 `GUIDELINE`（非 ENUM 列仍报 1364，显式 NULL 报 1048，非法枚举值报 1265，已固化为 `REF-1364/1364b/1048/1265`）、`MD5()` 已移除（抽样统一 `SHA2(...,256)`）、旧库表排序规则为 `utf8mb4_0900_ai_ci`（跨库比较需显式 `COLLATE`）。
 > 修订记录（2026-12-28，r2）：按已裁决口径（用户已接受全部建议默认口径：Q-DB-01～07、G1～G9、BL-1～BL-5）与六份跨智能体答复（`docs/decisions/answers/{db-migration,qa-verify,backend-modules,kernel-domain,frontend-dev,docs-acceptance}.md`）更新并完整复核：落定目标库 `argument_annotator_v2`、唯一 DDL `database/schema_v2.sql`（默认 27 表，启用 `database/schema_v2_optional_cache.sql` 后 28 表）、测试库统一 `argument_annotator_v2_test`（`TEST_DB_NAME` 默认）、`database/fixtures/` 独占夹具/约束用例与 `tests/db/` 门禁/适配/生命周期分工、`laas_app@localhost/@127.0.0.1` 授权脚本、种子固定 id、旧数据只读展示字段（DB-Q4）、`audit_logs` 旧路由同批切换、P1 不切库/P2 切 v2 时序；复核修正：DB-Q4 样例 `documents #1` 的 `text_length_utf16`（答文 27 与文本 UTF-16 实际长度 33 不一致，按 `source_text.length` 实数 33 落夹具）、夹具复用种子要素类型 1–12（非仅 1–6）、可选缓存表独立开关文件、旧 `schema.sql` 行号（286 行）等；并按 lead/qa GAP-006/K13 在 `00_seed_base.sql` 补入固定 user `#31`（`roles=['annotator','adjudicator']`、口令同夹具 `test123456`）与 `c_base.sql` 兼任脏数据约定。MySQL 实例凭据仍待用户提供，实跑类验收保留待环境。
 > 修订记录（2026-12-28，r1）：校正目标新增表计数、G7 命名、`finalVersion.js` 行号等事实引用；澄清夹具与种子衔接、旧库只读与 `*_legacy` 落在目标库、拆行主键对齐、对账公式（归档项/草稿项/audit）、TC 范围（01～17）、可选缓存表 27/28 口径；补充路径缩写。
@@ -182,7 +187,8 @@
 - [ ] 迁移对账报告全项 0 差异（§5 查询含草稿/归档表/拆 2 行/SUPERSEDED 基线）；迁移脚本二次执行不新增行、不报错；有备份文件与回滚演练记录；旧库 `argument_annotator` 全程只读未改动。
 - [ ] 夹具 `00_seed_base.sql`（含固定用户 `#8/#11/#12/#21/#31/#99`，口令 `test123456`）+ A/A′/B/C 在含种子测试库上可独立加载（`a_prime`/`b` 自包含全量，不叠加 a/a′；`c_base` 含 `#31` 的 ANNOTATOR 脏数据成员行，`a_prime` 不建 `#31` 成员行）；`run_constraint_tests.py` 中 22 正向 + N1–N13 + 新增 12 项（①–⑫）全部 PASS（预期错误码逐条匹配）；qa `tests/db/constraints.test.js` 调用同一脚本通过；BR-82 修订正向写入 PASS；`tests/db/` 不维护第二份夹具/DDL；GAP-006 因 `00_seed_base.sql` 含 `#31` 可关闭。
 - [ ] 旧数据只读展示字段可按 DB-Q4 查询：旧 final `doc_state IN (ADJUDICATED,EXPORTED)` 且两个 active 指针指向 FORM 集；`documents.reason_text` 由 `slice(reason_start,reason_end)` 派生；`text_length_utf16 = source_text.length`（样例 `documents #1` 为 33、`propositions #1001` slice 断言通过）；`relation_endpoints` 端点角色/type 正确；`export_snapshots.snapshot_json.legacy=true`；`exports` 任务级形 `manifest_json.legacy=true`/`file_path='legacy/<id>'`/`created_by` 回退 `#1`；`adjudications.legacy_decisions_json` 存在且拆 2 行 `SUBMITTED`；不伪造 `adjudication_items`；不建视图/触发器/存储过程。
-- [ ] P3：`database/grants/app_account_grants.sql` 交付（`laas_app@localhost`、`laas_app@127.0.0.1`、占位口令、v2 库 DML；`audit_logs`/`export_snapshots`/`exports` 仅 SELECT/INSERT），实测越权 1142；C 类 `c_tc_uc12_*.sql` 覆盖 TC-UC12-01～17 DB 断言；`laas_app` 对 `argument_annotator` 无权限。
+- [x] P3：`database/grants/app_account_grants.sql` 交付（`laas_app@localhost`、`laas_app@127.0.0.1`、占位口令、v2 库 DML；`audit_logs`/`export_snapshots`/`exports` 仅 SELECT/INSERT），实测越权 1142；C 类 `c_tc_uc12_*.sql` 覆盖 TC-UC12-01～17 DB 断言；`laas_app` 对 `argument_annotator` 无权限。
+  - **2026-12-31 状态：已完成**（脚本与 4 个 P3 夹具落盘并实跑，见 §8 与 `database/reports/p3_grants_fixtures.md`）：`laas_app` 建号 + 常规表 DML + 受限三表 UPDATE/DELETE 实测 **1142** + 旧库/其他库 1142 + `SHOW GRANTS` 仅表级，均已实跑；R-2、`*_legacy`、`#702`、loader 口径按 lead 裁决落定。
 - [ ] 时序：P1 期间 app 仍连旧库；P2 `DB_NAME` 切 v2 与 backend 路由/审计改造同批（`checks_p2.sql` 同里程碑）；db 不修改 `server/`、`frontend/`、`docs/` 正文（本 spec 与 plan 除外）；提交统一由主 Agent 执行（`db-migration: <摘要>`），本角色不自行 amend/rebase/push。
 
 **风险**
@@ -217,3 +223,45 @@
 - 本轮不写任何 DDL/迁移/夹具代码，不执行 mysql 与 git；不改 `server/`、`frontend/`、`docs/` 正文（本 spec 与 plan 除外）。
 - 不执行生产库或未备份的破坏性操作；不伪造旧裁定理由/`adjudication_items`、不伪造旧草稿 `source_hash`、不伪造双角色成员；不修改附录 B 契约或自行裁决 G1–G9（已按已裁决口径固定，新矛盾只报告）。
 - 不实现旧接口 410/服务层校验/状态机（backend 职责），不改 `server/.env`/`DB_NAME` 切换（team-lead/backend）；P4 `teaching_*` 具体 DDL 留待 P4；不以服务层校验替代 DB 约束；不建视图/触发器/存储过程。
+
+## 8 P3 交付与实跑记录（T12，2026-12-31）
+
+**交付物（均在 `database/`）**
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `grants/app_account_grants.sql` | 两个 host 建号（占位口令）+ 27 条逐表 GRANT/host；3 张只增表仅 `SELECT,INSERT`；末尾可选块（`granularity_comparisons`、`*_legacy` 只读、R-2 收紧、口令轮换、回滚、核对 SQL）默认注释 | 落盘；静态核对 + 语法探针 + **2026-12-31 实跑全部通过**（见下） |
+| `fixtures/c_tc_uc12_final.sql` | TC-UC12 正向终态：`unique_relation_sets #701`（基线 `#3`）、`unique_relations #711–#713`、7 条 `unique_relation_endpoints`、`export_snapshots #901`、`adjudications #55 SUBMITTED`、`adjudication_items` 3×`AUTO_PASS`、`idempotency_records`（`K1`）、`audit_logs` 1 行、终态布局 `#701`、`task_documents #42 ADJUDICATED v9`、`tasks #88 ADJUDICATED` | 落盘 + 实跑通过 |
+| `fixtures/c_tc_uc12_revision.sql` | TC-UC12-13 修订终态：`unique_proposition_sets #3 SUPERSEDED`/`#4 FORMED`（`revision_no=2`）、`unique_propositions #201–#205`（`#202 RELABELED`）、`unique_proposition_revisions` 5 行、`relations #301/#303` `ACTIVE`、`#311` `REJECTED`、`#302/#312` `ACTIVE` 键不变、`unique_relation_sets #702`（基线 `#4`）、`#711–#713` + 7 端点(`baseline_prop_set_id=#4`)、`export_snapshots #901`、`adjudication_items` 4 行（2×`RESOLVE_RELABEL`）、幂等 `K7`、`audit_logs` 4 行 | 落盘 + 实跑通过 |
+| `fixtures/c_tc_uc12_role_cycle.sql` | TC-UC12-04c：3 命题（`#101–#103`）+ 两版本各 `A(p1,p2)`/`S(p2,p3)`/`S(p3,p1)`（角色图闭环）+ 草稿布局 3 命题/3 关系图元、无孤立节点 → 失败面仅 `BR-87.ROLE_GRAPH` | 落盘 + 实跑通过 |
+| `fixtures/c_tc_uc12_empty_relations.sql` | TC-UC12-05a/05b：`#31/#32` 均无 `relations` 行、`#55 DRAFT`、草稿布局 5 命题图元 0 关系图元 | 落盘 + 实跑通过 |
+| `fixtures/c_base.sql` | 仅文件头注释：P3 夹具为自包含终态、不叠加本文件 | 注释同步 |
+| `README.md` §11 | 授权脚本口径/命令/验证表 + P3 夹具表/加载规则/口径 5 条 | 已更新 |
+| `reports/p3_grants_fixtures.md` | P3 实跑报告（含阻塞与协调项） | 已落盘（入库） |
+
+**实跑结论**（MySQL 服务端 26.7.0 / 客户端 8.4.9；夹具在 shard 库 `argument_annotator_v2_dbwork_test`，未触碰 `argument_annotator_v2_test`；授权在本地实例以 root 执行脚本、`laas_app` 验证）
+
+- 四个夹具逐一在 `schema_v2.sql`（27 表）+ `00_seed_base.sql` 上加载 **0 报错**；上表所列 id/状态逐条断言符合。
+- `migrations/checks_p2.sql` 在四个夹具上 **A/B/C 与 S01–S03 全 0**，仅 `D02`/`S04`=5（`NOTE`，夹具库未迁移属正常）。
+- 夹具纯数据校验：按 qa `assertPureDataFixture` 同一正则扫描去注释后的正文，4/4 无禁用语句。
+- 授权脚本静态：授权表集合与 `schema_v2.sql` 逐表一致（27/27）；每 host 27 条 GRANT（24 常规 + 3 受限）。
+- 授权脚本实跑（2026-12-31 补跑）：连续 3 次执行 rc=0（幂等）；`laas_app@localhost`/`@127.0.0.1` 建立（插件 `caching_sha2_password`）；每账号 `TABLE_PRIVILEGES` 102 行/27 表（24×4+3×2、`SUM(UPDATE|DELETE)=48`）、`SCHEMA_PRIVILEGES` 0 行、`USER_PRIVILEGES` 仅 `USAGE`、非 v2 授权 0 行；常规表 `SELECT`/`UPDATE`/`DELETE`/`INSERT` 全部 rc=0；`audit_logs`/`export_snapshots`/`exports` 的 `SELECT`/`INSERT` 通过而 `UPDATE`/`DELETE` **6 条全部 1142**；`argument_annotator`/`lab6`/`northwind`/`argument_annotator_v2_test` 均 1142、`USE argument_annotator` 1044；`CREATE TABLE`/`DROP TABLE`/`GRANT`→1142、`CREATE DATABASE`→1044、`CREATE USER`→1227；事务内真实写入（`users`/`audit_logs`/`idempotency_records`）后 `ROLLBACK` 无残留（计数 `7/3/0` 前后一致）；执行前后其他 19 个账号 `SHOW GRANTS` 快照 **diff 为空**。
+
+**裁决落点（lead 2026-12-31）**
+
+1. **R-2**：`idempotency_records` 在 P3 **保持常规表权限**（不收紧；脚本 §4.2 留作 P4/后续可选项）。
+2. **`*_legacy`**：保持**零权限**（不授 `SELECT`；脚本 §4.3 留作后续备用）。
+3. **夹具 id**：修订终态唯一关系集沿用 **`#702`**（qa `ids.js` 与 §6.3 一致）；设计表 7-1 TC-UC12-13 ④ 的 `#701` 由 docs（T8）回写文案，夹具不改。
+4. **qa loader**：保持自包含终态口径（`00_seed_base.sql` + 单个 `c_tc_uc12_<variant>.sql`，不叠加基线）；由 lead 转告 qa 改 `tests/db/fixtures.js`，db 不改 `tests/`。
+5. **认证插件**：保持服务端默认（`caching_sha2_password`）。
+6. **占位哈希**：口径保留（qa 以参数化 `applySql` 覆写 `request_hash` 或串行 HTTP 前置）。
+
+**未验证 / 非本角色范围**
+
+1. 未在 MySQL **8.4.9 服务端**复跑（服务端 26.7.0；P3 新增为 DML 夹具与 GRANT 语句，8.0.16+ 语法）。
+2. P3 e2e / 后端联调（TC-UC12-01～17 HTTP 路径、导出/审计实值）不属本角色。
+3. 本机已创建 `laas_app@localhost`/`@127.0.0.1`（本地测试口令，非生产）；回收用脚本末 §4.5 `REVOKE ALL … / DROP USER …`。
+
+**遗留观察（不阻塞交付）**
+
+- 设计表 7-1 TC-06 的 `blockingItems` 示例写 `relationIds:[301,311]`、TC-09 写“#31 J 与 #32 M 并存”，而 `c_base.sql` 中 doc #42 的 `PENDING_RELABEL` 只有 `#301`（`#311` 属 doc #41/task #87），J/M 同在 av #31（`#303`/`#304`）；“PENDING_REMAP 仅 warnings”在 `c_base` 无 `proposition_mappings` 行时复现性偏弱（qa `fixtures.test.js` 已断言四个基线 `proposition_mappings=0`，db 不擅自加行）。如需精确复现，可由 db 追加 `c_tc_uc12_pending.sql` 变体，待 lead/qa 确认后再做。

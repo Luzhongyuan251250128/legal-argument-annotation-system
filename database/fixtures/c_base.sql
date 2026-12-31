@@ -2,7 +2,8 @@
 -- LAAS 测试夹具 · 基线 C（脏/边界数据）
 -- 位置：database/fixtures/c_base.sql；前置：schema_v2.sql + 00_seed_base.sql
 -- 仅纯数据 INSERT（无 DDL / 无种子 / 无 USE / 无 CREATE DATABASE / 不依赖 SOURCE）
--- 单独加载（不叠加 a/a_prime/b）；P3 的 c_tc_uc12_*.sql 在本文件之上追加正向结果集
+-- 单独加载（不叠加 a/a_prime/b）；P3 的 c_tc_uc12_*.sql 是**自包含终态夹具**（自带全部行），
+--   同样单独加载（不叠加本文件与 a/a_prime/b）：schema_v2 → 00_seed_base → 仅再加载 c_tc_uc12_*.sql 之一
 -- 覆盖的 C 类场景（表 7-0/7-1）：
 --   ① task #88 / doc #1 / td #42：关系裁定草稿 #55 DRAFT v1；relations
 --      #301 PENDING_RELABEL、#303 PENDING_TIE、#304 M 与 #303 J 同端点集并存（J/M 并存）
