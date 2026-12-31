@@ -422,3 +422,43 @@
 - 不写 DDL/迁移/夹具/授权脚本（归 db-migration）；不写前端（归 frontend-dev）；不写 `tests/{db,fixtures,integration,e2e,contract,frontend}/` 与 `tests/package.json`（归 qa）。
 - 不实现 `server/kernel/files/`、`server/kernel/notify/`（默认）；不引入 TS 构建链、不新增 npm 依赖、不改 `server/package.json`；不实现站内通知、不实现教学业务逻辑（P4 仅复验 granularity 纯函数）。
 - 不新增设计未列的方法名/bizCode/枚举/字段进入冻结契约（已裁决的 B2 第 60 码 `GONE_USE_VERSIONED_ANNOTATION_API`、B2 的 `TaskAccessPort.resolveTaskDocumentId` 与 `AccessDecision.taskStatus` 已登记并纳入单测，属例外）。
+
+---
+
+## 8. P4 T11 教学复用验收记录（2026-12-31，只读核查 + 回归单测）
+
+依据：`docs/plans/kernel-domain.md` T11、spec §3.9/§5、decided-baseline U-02、设计 6-2（`:614-629`）与 6.8.4、`docs/specs/backend-modules.md` §2.2(g)/§10。本轮未改 `server/domain/**`、`server/kernel/**` 任何运行时代码，仅新增 4 个回归单测并记录结论。
+
+### 8.1 核查结论（逐项证据）
+
+| # | 核查项 | 结论与证据 |
+|---|---|---|
+| 1 | 教学真正复用 `server/domain/*`（同一 `compute*`） | `server/modules/teaching/service/index.js:76-78,153` 注入/解构 `domain.proposition`、`domain.relation`、`domain.granularity`；`:2000-2003` 直接调用 `computePropositionGranularity({versions})` / `computeRelationStructureGranularity({versions})`（未传 `baselinePropSetId`，按 spec §3.9 不改变结构分）。F3/F4 侧 `server/modules/adjudication/service/index.js:518,549-552` 调用同名函数，两侧版本入参同形（`{versionId, annotations:[{start,end,primaryTypeId,secondaryTypeId}]}` / `{versionId, relations:[{typeCode,endpoints:[{kind,ref}]}]}`）。教学侧 `server/modules/teaching/service/machineDiff.js:421-477` 只做形状映射，不重算分值 |
+| 2 | 命题/关系规则同样复用 | `teaching/service/index.js:151-152` 取 `OverlapPolicy`/`RelationValidator`；`:356` 调 `OverlapPolicy.checkCandidate`；`:450-456` 调 `RelationValidator.validate({stage:'F3'})`；`:682-684` 的 `dedupKey` 与 `RelationKeyPolicy.keyOf` 同格式（仅落库键，无独立判重规则） |
+| 3 | 教学未向 `server/domain`/`server/kernel` 引入教学专用分支 | 全目录检索 `server/domain/**`、`server/kernel/**`：ASCII `teaching` 命中 0 条；`depcruise` 规则 `kernel-domain-not-to-modules`、`domain/kernel 不依赖 mysql2/express/db` 均 0 violation；`test:contract` 的 L4 静态规则自检（ESLint + dependency-cruiser）51 项全过 |
+| 4 | `domain`/`kernel` 仍无 `mysql2/express/db` 依赖 | 同上 `depcruise`：0 error / 0 warning / 1 info（`no-orphans: server/domain/types.js`，纯 JSDoc 文件）；`grep require\('(mysql2|express|\.\./db)'` 在 `server/domain`、`server/kernel` 命中 0 |
+| 5 | 仅读写 `teaching_*`、生产表零写入 | `server/modules/teaching/repo/index.js` 全部 SQL 只落 `teaching_*`（`:354-873`），唯一非 `teaching_*` 读取为 `users.teaching_role`（`:267`）；跨模块只注入只读端口 `guideQueryPort`/`annotationQueryPort`（`server/container.js:210-216`，注释："只依赖 guide 与 annotation 只读端口"），未注入 adjudication/export；`teaching/api/index.js`、`service/render.js`、`service/stats.js` 无 SQL、无文件写出（教学导出只回写响应字节，不写 `server/exports`）；审计统一经 kernel `AuditService`（`server/modules/shared/audit.js` 只拼 Events、不写 SQL），落共享 `audit_logs` 属设计 6.8.2 口径 |
+| 6 | 默认参数/字段与设计 6-2、U-02 一致 | `server/domain/granularity/index.js:15-21`：`weights {boundary:0.4,label:0.3,relationStructure:0.3}`、`subWeights {type:0.4,direction:0.3,arity:0.15,nesting:0.15}`、`thresholdPercent:10`、`thetaMatch:0.5`、`algorithmVersion:'g1'`；`:24-30` `GRANULARITY_STAGE`/`GRANULARITY_HINT_CODE`；`:146-159` `GranularityReport` 14 字段（`algorithmVersion/stage/diffPercent/thresholdPercent/exceeded/blocking/hintCode/weights/sourceWeights/weightsNormalized/pairs/detail` + `pairs[].components`）；`blocking` 为字面量 `false`（`:152`）、`hintCode` 仅 `HINT_GRANULARITY_DIVERGENCE|null`（`:153`）；命题版 `weights={0.4/0.7,0.3/0.7,0}`、关系版 `{0,0,1}`（`:66-72,191`） |
+| 7 | 只提示不阻断（教学 DTO 侧） | `teaching/service/index.js:2004-2009` 包装 `granularity:{blocking:false, thresholdPercent:10, proposition, relation}`；`stats.js:337-345` 汇总 `granularityHints.blocking:false`；`render.js:129,193` 导出标注 "(blocking=false)" |
+
+### 8.2 回归单测（本轮新增，`tests/unit/domain/granularity.test.js`，4 例）
+
+- `T11 教学复用（命题阶段）`：同数据下 F3/F4（数字 `versionId`）与教学（`versionId:'standard'|'submission'`）输出逐字段一致，仅 `pairs[].baseVersionId/otherVersionId` 透传差异；重复调用结果一致（纯函数）。
+- `T11 教学复用（关系阶段）`：含嵌套端点（`kind:'RELATION'`）的同数据 F4 与教学入参结果一致；`baselinePropSetId` 传任意值不改变结构分；`components.boundary/label=null`、`weights={0,0,1}`、`sourceWeights` 保留原值。
+- `T11 回归：blocking 恒 false`：7 组命题输入（含 `thresholdPercent:0`、空/单版本、空注解）+ 关系阶段超阈值场景，`blocking===false`、`hintCode∈{HINT_GRANULARITY_DIVERGENCE,null}`、`pair.exceeded === pair.diffPercent > thresholdPercent`。
+- `T11 边界`：`domain/relation`、`domain/diagram` 不引用 `granularity`（不参与 `RelationValidator`/`DiagramConsistencyChecker`）；`domain/granularity` 只 require 自身目录与 `node:` 内置；`domain/granularity`、`kernel/**` 无教学分支，`kernel/**` 无 mysql2/express。
+
+### 8.3 命令与结果（2026-12-31，本机 Node v24.18.0）
+
+| 命令 | 结果 |
+|---|---|
+| `npm --prefix tests run test:unit` | **150 pass / 0 fail / 0 skip**（P3 基线 146 + 本轮新增 4） |
+| `npm --prefix tests run test:contract` | **51 pass / 0 fail**（含 L4 静态规则自检） |
+| `npm --prefix tests run depcruise` | **0 error / 0 warning / 1 info**（`no-orphans: server/domain/types.js`） |
+| `npm --prefix tests run lint` | **0 error / 31 warning**（与 backend P4 记录一致，本轮无新增） |
+
+### 8.4 遗留观察（不属 kernel/domain 缺陷，未改他人文件）
+
+- 教学侧 `versionId` 为字符串（`'standard'`/`'submission'`），而设计 6-2 的 `GranularityReport.pairs[].baseVersionId/otherVersionId` 声明为 `number`；kernel 只透传该值（`granularity/index.js:130-131`），不影响字段集合、`components` 与分值，建议由 backend 决定是否改用数字 id（本角色不改 `server/modules/**`）。
+- 设计 6-2 的 TS 声明把 `computeRelationStructureGranularity` 的 `baselinePropSetId` 标为必填 `number`，教学侧未传；spec §3.9 已约定该参数仅透传、不改变结构分规则，实现不校验，行为一致。
+- `docs/specs/backend-modules.md` §2.2(g) 把 `audit_logs` 列入"零交叉写"枚举，但同文 §10.2 与设计 6.8.2 要求写操作经 kernel `AuditService` 落 `audit_logs`；实为共享审计表的正常写入，属措辞口径，建议 docs-acceptance 统一表述（本角色不改 `docs/specs/backend-modules.md`）。

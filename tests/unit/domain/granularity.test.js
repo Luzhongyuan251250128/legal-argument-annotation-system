@@ -358,3 +358,192 @@ test('两阶段共用：相邻命题区间不做 IoU 匹配以外的隐式四舍
   const expected = report.pairs[0].components.boundary * report.weights.boundary;
   assert.equal(report.diffPercent, expected);
 });
+
+// ---------------------------------------------------------------------------
+// T11（P4）教学复用回归：F3/F4（UC-11/UC-12）与教学（UC-16～18）同一 compute* 函数
+// 依据：docs/specs/kernel-domain.md §3.9 / §5、docs/plans/kernel-domain.md T11、
+//       decided-baseline U-02、设计 6-2（:614-629）与 6.8.4。
+// ---------------------------------------------------------------------------
+
+const PROPOSITION_COMPARE_FIELDS = [
+  'algorithmVersion',
+  'blocking',
+  'detail',
+  'diffPercent',
+  'exceeded',
+  'hintCode',
+  'sourceWeights',
+  'stage',
+  'thresholdPercent',
+  'weights',
+  'weightsNormalized',
+];
+
+test('T11 教学复用（命题阶段）：与 F3/F4 同一函数、同输入逐字段一致（仅 versionId 透传差异）', () => {
+  const annotations = [ann(0, 10, 1, 5), ann(12, 30, 2, null)];
+  const otherAnnotations = [ann(0, 10, 1, 5)];
+
+  // UC-11 命题裁定工作台（F3/F4）入参：数字 versionId（adjudication/service computePropositionHint）
+  const f3 = computePropositionGranularity({
+    versions: [propVersion(101, annotations), propVersion(102, otherAnnotations)],
+  });
+  // 教学入参：字符串 versionId、无 config（teaching/service machineDiff.toGranularityVersions）
+  const teaching = computePropositionGranularity({
+    versions: [
+      { versionId: 'standard', annotations },
+      { versionId: 'submission', annotations: otherAnnotations },
+    ],
+  });
+
+  assert.deepEqual(Object.keys(teaching).sort(), REPORT_FIELDS);
+  for (const field of PROPOSITION_COMPARE_FIELDS) {
+    assert.deepEqual(teaching[field], f3[field], `教学与 F3/F4 的 ${field} 须逐字段一致`);
+  }
+  assert.deepEqual(teaching.pairs[0].components, f3.pairs[0].components);
+  assert.equal(teaching.pairs[0].diffPercent, f3.pairs[0].diffPercent);
+  assert.equal(teaching.pairs[0].exceeded, f3.pairs[0].exceeded);
+  // 仅调用方透传的 versionId 进入 pairs[]：内核不加教学专用分支、不重排版本
+  assert.equal(teaching.pairs[0].baseVersionId, 'standard');
+  assert.equal(teaching.pairs[0].otherVersionId, 'submission');
+  assert.equal(f3.pairs[0].baseVersionId, 101);
+  assert.equal(f3.pairs[0].otherVersionId, 102);
+  assert.equal(teaching.stage, GRANULARITY_STAGE.PROPOSITION_STRUCTURE);
+  assert.equal(teaching.pairs[0].components.relationStructure, null);
+  assert.strictEqual(teaching.blocking, false);
+  // 同一输入重复调用结果一致（纯函数、无状态、无 I/O）
+  assert.deepEqual(
+    computePropositionGranularity({
+      versions: [
+        { versionId: 'standard', annotations },
+        { versionId: 'submission', annotations: otherAnnotations },
+      ],
+    }),
+    teaching,
+  );
+});
+
+test('T11 教学复用（关系阶段）：同输入与 F3/F4 一致；baselinePropSetId 不改变结构分', () => {
+  // 含嵌套端点（kind:'RELATION'）与 A/S 混合，模拟教学 toGranularityVersions 产出的关系版本
+  const standardRelations = [rel('S', [P('p1'), P('p2')]), rel('A', [P('p2'), R('r1')])];
+  const submissionRelations = [rel('S', [P('p1'), P('p2')]), rel('M', [P('p2'), R('r1')])];
+
+  // UC-12 关系裁定工作台（F4）入参：数字 versionId + baselinePropSetId
+  const f4 = computeRelationStructureGranularity({
+    versions: [relVersion(201, standardRelations), relVersion(202, submissionRelations)],
+    baselinePropSetId: 9,
+  });
+  // 教学入参：字符串 versionId、不传 baselinePropSetId（teaching/service 第 2001-2003 行）
+  const teaching = computeRelationStructureGranularity({
+    versions: [
+      { versionId: 'standard', relations: standardRelations },
+      { versionId: 'submission', relations: submissionRelations },
+    ],
+  });
+
+  assert.deepEqual(Object.keys(teaching).sort(), REPORT_FIELDS);
+  for (const field of PROPOSITION_COMPARE_FIELDS) {
+    assert.deepEqual(teaching[field], f4[field], `教学与 F4 的 ${field} 须逐字段一致`);
+  }
+  assert.deepEqual(teaching.pairs[0].components, f4.pairs[0].components);
+  assert.equal(teaching.stage, GRANULARITY_STAGE.RELATION_STRUCTURE);
+  assert.deepEqual(teaching.weights, { boundary: 0, label: 0, relationStructure: 1 });
+  assert.deepEqual(teaching.sourceWeights, { boundary: 0.4, label: 0.3, relationStructure: 0.3 });
+  assert.equal(teaching.weightsNormalized, true);
+  assert.equal(teaching.pairs[0].components.boundary, null);
+  assert.equal(teaching.pairs[0].components.label, null);
+  assert.strictEqual(teaching.blocking, false);
+  // baselinePropSetId 只透传、不改变结构分（同版本但不同 baseline 结果相同）
+  const withOtherBaseline = computeRelationStructureGranularity({
+    versions: [{ versionId: 'standard', relations: standardRelations }, { versionId: 'submission', relations: submissionRelations }],
+    baselinePropSetId: 12345,
+  });
+  assert.deepEqual(withOtherBaseline, teaching);
+});
+
+test('T11 回归：任意输入/配置下 blocking 恒 false（只提示不阻断），hintCode 仅常量或 null', () => {
+  const cases = [
+    // 相同版本：零差异、不提示
+    { versions: [propVersion(1, [ann(0, 10)]), propVersion(2, [ann(0, 10)])] },
+    // 明显超阈值（默认阈值 10）
+    { versions: [propVersion(1, [ann(0, 10)]), propVersion(2, [ann(0, 1)])] },
+    // 阈值下调到 0：任何差异都超阈值，仍不得阻断
+    { versions: [propVersion(1, [ann(0, 10)]), propVersion(2, [ann(0, 1)])], config: { thresholdPercent: 0 } },
+    // 仅标签权重：主类型全异
+    {
+      versions: [propVersion(1, [ann(0, 10, 1, null)]), propVersion(2, [ann(0, 10, 3, 4)])],
+      config: { weights: { boundary: 0, label: 1, relationStructure: 0 } },
+    },
+    // 空版本 / 单版本 / 单版本空注解
+    { versions: [] },
+    { versions: [propVersion(1, [ann(0, 10)])] },
+    { versions: [propVersion(1, [])] },
+  ];
+
+  for (const input of cases) {
+    const report = computePropositionGranularity(input);
+    assert.strictEqual(report.blocking, false, 'blocking 须为字面量 false');
+    assert.ok(report.hintCode === null || report.hintCode === GRANULARITY_HINT_CODE);
+    assert.equal(report.exceeded, report.hintCode === GRANULARITY_HINT_CODE);
+    for (const pair of report.pairs) {
+      assert.equal(pair.exceeded, pair.diffPercent > report.thresholdPercent);
+    }
+  }
+
+  // 关系阶段超阈值场景：同样只提示不阻断（hintCode 命中唯一常量）
+  const relReport = computeRelationStructureGranularity({
+    versions: [relVersion(1, [rel('S', [P('p1'), P('p2')])]), relVersion(2, [rel('J', [P('p3'), P('p4'), P('p5')])])],
+    config: { thresholdPercent: 1 },
+  });
+  assert.equal(relReport.exceeded, true);
+  assert.strictEqual(relReport.blocking, false);
+  assert.equal(relReport.hintCode, GRANULARITY_HINT_CODE);
+
+  // 空关系版本（教学侧无关系时不调用关系阶段，但函数自身须稳健）
+  const emptyRelations = computeRelationStructureGranularity({ versions: [{ versionId: 'standard', relations: [] }] });
+  assert.deepEqual(emptyRelations.pairs, []);
+  assert.strictEqual(emptyRelations.blocking, false);
+  assert.equal(emptyRelations.hintCode, null);
+});
+
+test('T11 边界：granularity 不参与 RelationValidator / DiagramConsistencyChecker，且无教学专用分支/外部依赖', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const serverRoot = path.join(__dirname, '..', '..', '..', 'server');
+  const readJs = (dir) =>
+    fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => ({ name, source: fs.readFileSync(path.join(dir, name), 'utf8') }));
+
+  // 1) 差异度只作提示：relation/ 与 diagram/ 包不得引用 granularity（不进结构校验/图示一致性）
+  for (const dir of ['relation', 'diagram']) {
+    for (const { name, source } of readJs(path.join(serverRoot, 'domain', dir))) {
+      assert.ok(!/granularity/i.test(source), `server/domain/${dir}/${name} 不得引用 granularity`);
+    }
+  }
+
+  // 2) granularity 为纯函数：只 require 自身目录与 Node 内置，且不含教学分支/外部依赖
+  for (const { name, source } of readJs(path.join(serverRoot, 'domain', 'granularity'))) {
+    const targets = [...source.matchAll(/require\((['"])([^'"]+)\1\)/g)].map((m) => m[2]);
+    for (const target of targets) {
+      assert.ok(
+        target.startsWith('./') || target.startsWith('node:'),
+        `server/domain/granularity/${name} 不得依赖 ${target}`,
+      );
+    }
+    assert.ok(!/teaching/i.test(source), `server/domain/granularity/${name} 不得含教学专用分支`);
+  }
+
+  // 3) kernel/ 同样不得含教学专用分支（教学只经 ports/domain 复用）
+  const walk = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.name.endsWith('.js') ? [full] : [];
+    });
+  for (const file of walk(path.join(serverRoot, 'kernel'))) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.ok(!/teaching/i.test(source), `${file} 不得含教学专用分支`);
+    assert.ok(!/require\((['"])(mysql2|express)/.test(source), `${file} 不得依赖 mysql2/express`);
+  }
+});
