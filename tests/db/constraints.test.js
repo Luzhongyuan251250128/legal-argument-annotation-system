@@ -96,7 +96,20 @@ describe('L0 约束边界门禁：database/fixtures/run_constraint_tests.py（�
       await admin.end().catch(() => {});
     }
 
-    const python = process.env.PYTHON || 'python';
+    const pythonCandidates = process.env.PYTHON
+      ? [process.env.PYTHON]
+      : process.platform === 'win32'
+        ? ['python', 'python3', 'py']
+        : ['python3', 'python'];
+    const python = pythonCandidates.find((cmd) => {
+      const probe = spawnSync(cmd, ['--version'], { encoding: 'utf8', timeout: 5000 });
+      return !probe.error && probe.status === 0;
+    });
+    if (!python) {
+      throw new Error(
+        `找不到可用的 Python 解释器（尝试：${pythonCandidates.join(', ')}）；可用 PYTHON 环境变量指定。`,
+      );
+    }
     runResult = spawnSync(python, [SCRIPT_ABS], {
       cwd: env.REPO_ROOT,
       env: childEnv,

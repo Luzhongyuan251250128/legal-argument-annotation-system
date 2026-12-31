@@ -58,6 +58,8 @@ jobs:
       # 测试库用 root（CI 为一次性容器；root 才能 DROP/CREATE 独立 *_test 库）
       TEST_DB_USER: root
       TEST_DB_PASSWORD: ${{ secrets.CI_MYSQL_ROOT_PASSWORD }}
+      # Ubuntu runner 默认提供 python3（不保证存在 python 别名）；约束边界脚本由 tests/db/constraints.test.js spawn
+      PYTHON: python3
 
     steps:
       - name: Checkout
@@ -78,6 +80,15 @@ jobs:
 
       - name: test:unit（L1 零依赖，不连库）
         run: npm --prefix tests run test:unit
+
+      - name: 准备 MySQL 客户端与 Python（db 约束边界脚本依赖）
+        run: |
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y mysql-client-8.0 || sudo apt-get install -y default-mysql-client
+          fi
+          mysql --version
+          python3 --version
 
       - name: test:db（L0 DDL 门禁 + 约束边界门禁 55 例 + 基线夹具 loader；串行）
         run: npm --prefix tests run test:db
