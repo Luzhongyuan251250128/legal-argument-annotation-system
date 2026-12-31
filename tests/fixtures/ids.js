@@ -1,0 +1,200 @@
+'use strict';
+
+/**
+ * tests/fixtures/ids.js —— 夹具固定 ID 与期望常量（qa-verify 所有，只有期望值，不含 SQL 行数据）
+ *
+ * 真源：设计文档 §7.3 表 7-0 / 表 7-1、docs/specs/db-migration.md §6.3、docs/plans/db-migration.md T5、
+ *       database/README.md（夹具命名真源）与 database/fixtures/*.sql 的实际内容。
+ * 约定：db-migration 变更夹具文件名 / 固定 id / 期望值时必须通知 qa 更新本文件（单点维护）。
+ */
+
+/** 种子（database/schema_v2.sql 末段唯一一份）。 */
+const SEED = Object.freeze({
+  ADMIN_USER_ID: 1,
+  ADMIN_USERNAME: 'admin',
+  ADMIN_PASSWORD: '123456',
+  GUIDELINE_VERSION_ID: 1,
+  GUIDELINE_VERSION_NO: 'v1.2',
+  GUIDELINE_VERSION_STATUS: 'PUBLISHED',
+  ELEMENT_TYPE_COUNT: 12,
+  ELEMENT_TYPE_ANNOTATABLE_COUNT: 10,
+  RELATION_TYPE_COUNT: 5,
+});
+
+/** 夹具用户（database/fixtures/00_seed_base.sql；密码哈希明文统一 test123456）。 */
+const USERS = Object.freeze({
+  CREATOR: 8, // can_export=1
+  ANNOTATOR_A: 11, // can_export=0
+  ANNOTATOR_B: 12, // can_export=0；TC-14a/07b 子例 2 使用
+  ADJUDICATOR: 21, // can_export=0
+  NON_MEMBER_ADJUDICATOR: 99, // 非成员裁定人（TC-07a）
+  DUAL_ROLE: 31, // roles ['annotator','adjudicator']、can_export=0；A/A′/B 无成员行，c_base 写 ANNOTATOR 成员行（TC-07b/08）
+});
+
+const FIXTURE_USER_PASSWORD = 'test123456';
+
+/** A/A′/B 共用主体：task #88 + task_document #42 + document #1。 */
+const MAIN = Object.freeze({
+  TASK_ID: 88,
+  TASK_DOCUMENT_ID: 42,
+  DOCUMENT_ID: 1, // 注意：设计 TC-14a 示例路径 documents/500 与夹具不一致（GAP-008），一律用本映射
+  PROPOSITION_SET_ID: 3,
+  PROPOSITION_IDS: Object.freeze([101, 102, 103, 104, 105]),
+  RELATION_VERSION_IDS: Object.freeze([31, 32]),
+  RELATION_IDS: Object.freeze([301, 302, 303]),
+  DRAFT_ADJUDICATION_ID: 55,
+});
+
+/** C 基线：task #87（专家开关=0）、task #89（双文书 #43/#44）、expert_referrals #71–#74。 */
+const C = Object.freeze({
+  TASK_EXPERT_DISABLED_ID: 87,
+  TASK_TWO_DOCUMENTS_ID: 89,
+  TASK_DOCUMENT_IDS: Object.freeze([43, 44]),
+  EXPERT_REFERRAL_IDS: Object.freeze([71, 72, 73, 74]),
+  EXPERT_REFERRAL_PENDING_ID: 71,
+});
+
+/** P3 夹具 c_tc_uc12_*.sql 的固定 id（正向最终集/快照/裁定项/BR-82 修订）。 */
+const P3 = Object.freeze({
+  UNIQUE_RELATION_SET_ID: 701,
+  UNIQUE_RELATION_IDS: Object.freeze([711, 712, 713]),
+  NESTED_RELATION_ID: 711,
+  SNAPSHOT_ID: 901,
+  REVISION_SET_ID: 4,
+  REVISION_BASE_SET_ID: 3,
+  SUPERSEDED_SET_ID: 3,
+  REVISION_UNIQUE_RELATION_SET_ID: 702,
+});
+
+/**
+ * 旧文书字符索引回归（documents #1 / propositions #1001）。
+ * text_length_utf16 = 33（db 修正原 27 笔误）；
+ * propositions #1001 区间为 [4,13)（R-DB-01：db 实测 slice(4,12) 只有 8 字，与期望串 9 字不符，
+ * 夹具按「期望串成立」取 end_index=13，已上报 team-lead；以夹具实测值为准）。
+ */
+const LEGACY_TEXT = Object.freeze({
+  DOCUMENT_ID: 1,
+  TEXT_LENGTH_UTF16: 33,
+  PROPOSITION_ID: 1001,
+  START_INDEX: 4,
+  END_INDEX: 13,
+  SLICE_EXPECTED: '，被告应当支付欠款',
+  SUPPLEMENTARY_DOCUMENT_ID: 2, // a_prime.sql：增补平面字符 / 代理对样例（UTF-16 码元 16）
+  SUPPLEMENTARY_TEXT_LENGTH_UTF16: 16,
+  SUPPLEMENTARY_PROPOSITION_ID: 1002,
+  SUPPLEMENTARY_START_INDEX: 5,
+  SUPPLEMENTARY_END_INDEX: 15,
+  SUPPLEMENTARY_SLICE_EXPECTED: '被告😀应当支付欠款',
+});
+
+/** 夹具文件名（database/fixtures/ 下；以 database/README.md 为准，变更需通知 qa）。 */
+const FIXTURE_FILES = Object.freeze({
+  SEED_BASE: '00_seed_base.sql',
+  A: 'a.sql',
+  A_PRIME: 'a_prime.sql',
+  B: 'b.sql',
+  C_BASE: 'c_base.sql',
+  // P3 参数化变体：c_tc_uc12_<variant>.sql（variant 由各 TC 指定）
+  C_TC_PREFIX: 'c_tc_uc12_',
+});
+
+/** 基线名（对外统一使用 'A' | 'Aprime' | 'B' | 'C'）。 */
+const BASELINES = Object.freeze({
+  A: 'A',
+  A_PRIME: 'Aprime',
+  B: 'B',
+  C: 'C',
+});
+
+/**
+ * 基线快照期望（表 7-0 明文项）。仅收录表 7-0 / 表 7-1 明确给出的值；
+ * 未列出的表由 P2/P3 的 TC 断言按需补充，不在此臆造。
+ */
+const BASELINE_EXPECTATIONS = Object.freeze({
+  A: Object.freeze({
+    taskDocument: Object.freeze({
+      id: MAIN.TASK_DOCUMENT_ID,
+      docState: 'PENDING_RELATION_ADJUDICATION',
+      version: 7,
+      currentRound: 1,
+      activeUniquePropositionSetId: MAIN.PROPOSITION_SET_ID,
+      activeUniqueRelationSetId: null,
+    }),
+    adjudications: 0,
+    uniquePropositionSets: 1,
+    uniquePropositions: 5,
+    relationVersions: 2,
+    relations: 3,
+    expertReferrals: 0,
+  }),
+  Aprime: Object.freeze({
+    taskDocument: Object.freeze({
+      id: MAIN.TASK_DOCUMENT_ID,
+      docState: 'RELATION_ADJUDICATING',
+      version: 8,
+      currentRound: 1,
+      activeUniquePropositionSetId: MAIN.PROPOSITION_SET_ID,
+    }),
+    draftAdjudication: Object.freeze({
+      id: MAIN.DRAFT_ADJUDICATION_ID,
+      stage: 'RELATION',
+      status: 'DRAFT',
+      version: 1,
+      uniquePropositionSetId: MAIN.PROPOSITION_SET_ID,
+    }),
+    // 单/多版本变体同文件：a_prime.sql 同时含 #31 与 #32，按 TC 取用（TC-02 单版本 / TC-03 多版本）
+    relationVersions: 2,
+    documents: 2, // #1 + 代理对样例 #2（tasks #90 / task_documents #45）
+  }),
+  B: Object.freeze({
+    taskDocument: Object.freeze({
+      id: MAIN.TASK_DOCUMENT_ID,
+      docState: 'RELATION_ADJUDICATING',
+      version: 8,
+      currentRound: 1,
+      activeUniquePropositionSetId: MAIN.PROPOSITION_SET_ID,
+    }),
+    draftAdjudication: Object.freeze({
+      id: MAIN.DRAFT_ADJUDICATION_ID,
+      stage: 'RELATION',
+      status: 'DRAFT',
+      version: 1,
+    }),
+    relationVersions: 2,
+    diagramLayoutsForDraft: 1, // diagram_layouts(ADJUDICATION_DRAFT, #55)
+  }),
+  C: Object.freeze({
+    taskExpertDisabledId: C.TASK_EXPERT_DISABLED_ID,
+    taskTwoDocumentsId: C.TASK_TWO_DOCUMENTS_ID,
+    taskDocumentIds: C.TASK_DOCUMENT_IDS,
+    expertReferralIds: C.EXPERT_REFERRAL_IDS,
+  }),
+});
+
+/** DDL 结构期望（qao 门禁用常量）。 */
+const DDL_EXPECTATIONS = Object.freeze({
+  FK_URE_SET_BASE_COLUMNS: 2, // (unique_relation_set_id, baseline_prop_set_id)
+});
+
+module.exports = {
+  SEED,
+  USERS,
+  FIXTURE_USER_PASSWORD,
+  MAIN,
+  C,
+  P3,
+  LEGACY_TEXT,
+  FIXTURE_FILES,
+  BASELINES,
+  BASELINE_EXPECTATIONS,
+  DDL_EXPECTATIONS,
+  // 扁平别名：供 ddl.test.js 等直接引用
+  SEED_ADMIN_USER_ID: SEED.ADMIN_USER_ID,
+  SEED_ADMIN_USERNAME: SEED.ADMIN_USERNAME,
+  SEED_GUIDELINE_VERSION_ID: SEED.GUIDELINE_VERSION_ID,
+  SEED_GUIDELINE_VERSION_NO: SEED.GUIDELINE_VERSION_NO,
+  SEED_ELEMENT_TYPE_COUNT: SEED.ELEMENT_TYPE_COUNT,
+  SEED_ELEMENT_TYPE_ANNOTATABLE_COUNT: SEED.ELEMENT_TYPE_ANNOTATABLE_COUNT,
+  SEED_RELATION_TYPE_COUNT: SEED.RELATION_TYPE_COUNT,
+  DDL_FK_URE_SET_BASE_COLUMNS: DDL_EXPECTATIONS.FK_URE_SET_BASE_COLUMNS,
+};

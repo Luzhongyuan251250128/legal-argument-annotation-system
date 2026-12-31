@@ -1,0 +1,126 @@
+# tests/ —— 测试与质量门（qa-verify 所有）
+
+> 依据：`docs/specs/qa-verify.md`（角色、分层、断言口径、§5 文件组织）与 `docs/plans/qa-verify.md`（T1–T12）。
+> 只读边界：**本目录不改 `server/`、`frontend/`、`database/`、`docs/`**；夹具/约束 SQL 唯一归属 `database/fixtures/`（db-migration），
+> 前端自测归属 `frontend/tests/`（frontend-dev）。本目录只做门禁、适配与用例。
+
+## 1. 运行前提
+
+| 项 | 要求 | 现状 |
+|---|---|---|
+| Node | ≥ 22（L1 零依赖；CI `backend-test` 用 Node 24） | 本机 v24.18.0 |
+| MySQL | ≥ 8.0.16，拒绝 MariaDB；`@@sql_mode` 含 `STRICT_TRANS_TABLES`；`charset=utf8mb4` | 本机 `127.0.0.1:3306` = MySQL `26.7.0`（Community Server - GPL）；CI 用 `mysql:8.4` |
+| 测试库 | `TEST_DB_NAME`，默认 `argument_annotator_v2_test`；**必须 `_test` 结尾**，且 ≠ `argument_annotator` / `argument_annotator_v2` / 开发者 `DB_NAME` | 已强校验（`config/env.js`） |
+| DDL 源 | 唯一 `database/schema_v2.sql`（token `argument_annotator_v2` → 测试库名）；默认 27 表；P4 可选缓存 `database/schema_v2_optional_cache.sql` → 28 表 | 已交付 |
+| 夹具 | `database/fixtures/{00_seed_base.sql, a.sql, a_prime.sql, b.sql, c_base.sql}` + `run_constraint_tests.py`（55 例）+ `legacy-docs.sample.json` | 已交付（P3 的 `c_tc_uc12_*.sql` 未交付） |
+
+### 环境变量（凭据只走环境变量或本地被忽略的 `tests/.env`，仓库内不提交）
+
+| 变量 | 用途 | 默认/说明 |
+|---|---|---|
+| `TEST_DB_HOST` / `TEST_DB_PORT` / `TEST_DB_USER` / `TEST_DB_PASSWORD` | qa 侧测试库连接（mysql2） | 缺任一 → 非 0 退出 + `[GAP-001][BLOCKED-CREDENTIALS]` 固定文案，**不 skip、不空跑** |
+| `TEST_DB_NAME` | 测试库名 | 默认 `argument_annotator_v2_test`；强校验见上 |
+| `MYSQL_BIN` | 传给 db 的 `run_constraint_tests.py`（可选） | 不设则由该脚本自行探测 |
+| `TEST_BASE_URL` | 子进程/外部服务模式的 HTTP 基址（P2 前仅 `/health` 探活） | 默认 `http://127.0.0.1:3000` |
+| `JWT_SECRET` | 进程内加载 app 时使用；未设时注入测试常量（仅测试） | `helpers/http.js` 注入 |
+| `LAAS_TEST_ENV` | 指定另一个 .env 文件（仅本地调试用） | 默认 `tests/.env`（已 `.gitignore`） |
+| `LAAS_BOOTSTRAP_ATTEMPTS` | 引导脚本对「测试库被并发删除」类瞬时错误的尝试次数 | 默认 5 |
+
+本地加载方式：`set -a; . ./tests/.env; set +a`（**不要**把 `.env` 提交进仓库）。
+
+## 2. 命令（在仓库根执行）
+
+```bash
+npm --prefix tests install            # 首次：装 devDependencies（supertest/mysql2/bcryptjs/eslint/dependency-cruiser）
+npm --prefix tests run db:bootstrap   # 校验服务端与库名 → 重建测试库 → schema_v2.sql（27 表 + 种子）；输出 DDL 源/sha256/MySQL 版本
+npm --prefix tests run db:reset       # 同上（显式 reset 语义）
+
+npm --prefix tests run test:unit        # L1 纯函数（零依赖、不连库；kernel-domain 的 12 个文件落到 tests/unit/**）
+npm --prefix tests run test:db          # L0 DDL 门禁 + 约束边界门禁（spawn db 脚本）+ 基线夹具 loader（串行；需要 MySQL）
+npm --prefix tests run test:integration # L2（P2 起交付）
+npm --prefix tests run test:contract    # L4 静态规则自检（ESLint/depcruise）+ 旧接口 410 分批（P2 起）
+npm --prefix tests run test:e2e         # L3 26 条 TC（P2/P3 起交付）
+npm --prefix tests run test:frontend    # L5（P4）
+npm --prefix tests run test             # unit → db → integration → contract → e2e 链（缺套件会以「未启用」非 0 退出，不会假绿）
+
+npm --prefix tests run lint            # eslint（tests/ 0 error；server 旧代码 P1 为 warning 基线）
+npm --prefix tests run depcruise       # dependency-cruiser（P1 全部规则 warn/info 只报告）
+```
+
+补充说明：
+
+- **未安装依赖时的 L1 入口**（仓库根，等价 `test:unit` 且零依赖）：
+  `node --test --test-concurrency=1 "tests/unit/**/*.test.js"`（**不要**用 `node --test tests/unit/`：目录参数在当前 Node/Windows 下会报 `Cannot find module`）。
+- **空套件守卫**：`node --test` 传入的 glob 在 0 个匹配文件时退出码为 0（会被误读为通过），因此**每个套件脚本前**都跑
+  `tests/scripts/require-tests.js`：0 文件 → 打印「未启用 / 不计通过」并**非 0 退出**。CI 对 `integration` / `e2e` 用条件步骤显式标「未启用」。
+- **串行改并发**：`node --test` 传**目录参数**在本机 Node 24/Windows 会报 `Cannot find module`，所以脚本用引号包裹的 glob
+  （`"unit/**/*.test.js"`），并在每个套件上加 `--test-concurrency=1`。不要改回目录参数。
+- **测试库串行独占**：`argument_annotator_v2_test` 同时被 `tests/db/*` 与 db 的 `run_constraint_tests.py` 使用；**同一时刻只允许一个 DB 门禁/脚本重建该库**，
+  否则会互相 `DROP DATABASE` 造成偶发 `ER_BAD_DB_ERROR 1049` / `Token already exists`。qa 侧已对 1049/1046 做退避重试（`LAAS_BOOTSTRAP_ATTEMPTS`），
+  db 侧也整轮重跑；根治办法是串行（见 `GAPS.md` GAP-010）。
+- **不改业务文件**：`lint`/`depcruise` 均只读执行；`cd ..` 只是为了把 ESLint/depcruise 的 basePath 设为仓库根（路径 glob/正则相对仓库根）。
+
+## 3. 目录与职责
+
+```text
+tests/
+├─ package.json           脚本 + devDependencies（engines.node >= 22）
+├─ config/env.js          读 TEST_DB_*；库名/凭据强校验；MySQL 版本与 sql_mode 判定；DDL/夹具路径常量
+├─ scripts/require-tests.js 套件守卫（0 文件 → 非 0 退出，不把空跑当通过）
+├─ helpers/db.js          测试库连接池 / 计数与断言工具 / 受保护库元数据快照（只读 information_schema）
+├─ helpers/http.js        子进程 fetch 调用（P1 探活）/ 进程内 `loadApp()` + supertest（P2 起，需 B5 导出契约）
+├─ helpers/assert.js      断言单一事实源：统一信封 + traceId、审计 (event_type, action, result) 映射、VO/Issue/Report 形状
+├─ db/bootstrap.js        测试库引导（重建 + 建表 + 断表数 + 输出 DDL 源/版本）；CLI：`db:bootstrap` / `db:reset`
+├─ db/ddl-source.js       DDL 唯一真源读取 + 库名 token 替换 + 表名解析（不维护第二份 DDL）
+├─ db/bootstrap-guard.test.js  护栏回归：库名强校验 / 服务端版本与 sql_mode / CLI 非 0 退出（不需要连库）
+├─ db/ddl.test.js         L0：27 表（P4 28 表）与 DDL 双向比对（CHECK/FK/UNIQUE/STORED 生成列）、种子、兼容 token
+├─ db/constraints.test.js L0 门禁：只 spawn `database/fixtures/run_constraint_tests.py`（不复制约束 SQL）
+├─ db/fixtures.js         夹具 loader：重建 → 00_seed_base + 基线（+ variant/extra）→ 固定 ID + users 回读 → cleanup()
+├─ db/fixtures.test.js    基线 A/A′/B/C 的表 7-0 固定 ID 与行数校验 + cleanup（schema + seed only）
+├─ fixtures/ids.js        固定 ID / 口令常量 / 期望值（唯一维护点；夹具变更由 db 通知后在此同步）
+├─ unit/{domain,kernel}/  L1：12 个冻结文件由 kernel-domain 落位（qa 只运行/报告，不改其文件与断言）
+├─ contract/              L4：`static-rules.test.js`（ESLint/depcruise 规则自检）；P2 起加旧接口 410 分批与 HTTP 探针
+├─ integration/ e2e/      L2 / L3：P2–P3 交付（当前为空 → 套件守卫非 0 退出 + CI 标「未启用」）
+└─ GAPS.md                缺口清单（qa 唯一维护，列与状态词见 docs/specs/qa-verify.md §6.3）
+```
+
+根级质量配置（本角色所有）：`eslint.config.js`、`.dependency-cruiser.cjs`、`.github/workflows/ci.yml`。
+
+## 4. 断言口径要点（实现 vs 断言不一致时只改 `helpers/assert.js` 并记 GAPS，不放宽用例）
+
+- **统一信封**：成功 `200 + {code:0, bizCode:'OK', message, data, traceId}`；失败 `code == HTTP 状态码` + `bizCode` + `message` + `data` + `traceId`；
+  `traceId` 恒为 32 位小写 hex 且与响应头 `X-Trace-Id` 同值。旧保留路由在 P3 前仍是旧信封（`{code,message,data}`，GAP-004）。
+- **审计**：10 个 `event_type`（9 类业务 + `ACCESS_DENIED`）、4 个 `result`（`SUCCESS/FAILED/DENIED/REJECTED`）；
+  统一规则由 `helpers/assert.js#expectedAuditOutcome` 单点实现（401/403→`ACCESS_DENIED/DENIED`；`CONFLICT_PENDING_ITEMS`→业务事件/`REJECTED`；
+  422/500→业务事件/`FAILED`；其它 409→业务事件/`DENIED`；成功同事务 `SUCCESS`；标注类除 401/403 外不写业务审计）。
+- **只走 HTTP**：L2/L3 不 `require` `server/modules/**`、`server/routes/**` 及任何 service/repo 内部名；只经 HTTP + SQL 断言测试库。
+- **每条 TC 独立**：从 `database/fixtures/` 的 A/A′/B/C 基线重建（`db/fixtures.js#setup`），结束 `cleanup()` 回到 schema+seed；不跨用例共享连接/状态。
+- **固定 ID**：以 `tests/fixtures/ids.js` 为唯一来源（`task #88`、`task_document #42`、`document #1`、成员 `#11/#12/#21`、`#31` 仅 C 有成员行、
+  草稿 `#55`、C 的 `task #87/#89`、`td #43/#44`、`expert_referrals #71–#74`、P3 `#701/#711–#713/#901/#4/#702`）。
+  **`documents #1` 的 `propositions #1001` 区间为 `[4,13)`**（`slice(4,13)==='，被告应当支付欠款'`；R-DB-01 已裁：原 `[4,12)` 只有 8 码元，废弃）。
+
+## 5. 静态质量门（P1 基线，P2 起收紧）
+
+| 工具 | 覆盖 | P1 口径 | P2 起 |
+|---|---|---|---|
+| ESLint（根 `eslint.config.js`） | `tests/**`、`server/**` | `tests/` **0 error**；`server` 新目录（api/domain/kernel）**error**，旧 `routes/utils` **warning 基线**（只报告） | 旧代码随迁移收敛，全部 error |
+| dependency-cruiser（根 `.dependency-cruiser.cjs`） | `server` | 全部规则 `warn/info`（只报告；当前 0 违规） | 模块/kernel/domain 规则转 `error`；0 violation 才过门禁 |
+| 规则自检（`tests/contract/static-rules.test.js`） | ESLint + depcruise | 用「虚拟路径 `--stdin`」与「临时违规依赖树」证明规则**能检出**：api 层 SQL、api/domain 依赖 `mysql2`、非 WorkflowPort 写 `tasks.status`、跨模块直连对方 repo、export→adjudication 越层 | 同（自检必须持续通过） |
+
+> ESLint 各块 scope 互不重叠（flat config 后者覆盖同名规则）：api 层 error → domain/kernel error → 非 WorkflowPort 状态列 warn → 旧代码 warn → 配置文件自身。
+> `server/modules/*/api` 允许 `require('express')`（组 Router 合法），禁止 `mysql2`/`server/db` 与任何 SQL 字面量。
+
+## 6. CI（`.github/workflows/ci.yml`，双 job）
+
+- **`backend-test`**（Node 24 + `services: mysql:8.4`）：`npm --prefix tests ci` → `db:bootstrap` → `test:unit` → `test:db` →
+  （`test:integration` 有文件才跑，否则 `::notice` 标「未启用」）→ `test:contract` →（`test:e2e` 同理）→ `lint` → `depcruise`。
+  凭据仅来自 Secrets：需配置 **`CI_MYSQL_ROOT_PASSWORD`**（测试库用 root 以便 DROP/CREATE 独立 `*_test` 库）。
+- **`frontend`**（Node 20，不连 MySQL）：`npm --prefix frontend run check` + `npm --prefix frontend test`（零安装）；
+  `build` 脚本存在时（P4）才 `npm ci && npm run build`，否则 `::notice` 标「未启用」。脚本缺失时记 GAP-007（当前已交付 → 已启用）。
+- 本地等价命令链见 §2；CI 只作壳，判定口径与本地完全一致。
+
+## 7. 证据与失败回报
+
+- 本机实跑证据（命令原文、MySQL 版本原文、DDL 源与 sha256、pass/fail/skip 计数）由 qa 在阶段汇报中按 `docs/specs/qa-verify.md` §6.2 格式提供（不写“未实跑即通过”）。
+- 失败最小证据格式：`TC编号 | 命令 | HTTP 实际 vs 预期（status/code/bizCode/data）| DB 断言（SQL、期望/实际）| file:line | owner | 建议口径`，同时登记 `tests/GAPS.md`。
+- `skip` / `todo` / 0 文件 / 未运行 **一律不计通过**；mock 走查（`?mock=1`）不作验收证据。

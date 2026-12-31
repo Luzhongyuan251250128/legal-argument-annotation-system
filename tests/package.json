@@ -1,0 +1,30 @@
+{
+  "name": "laas-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LAAS 测试工程（qa-verify 所有）：L0 约束/DDL 门禁、L1 单测、L2 集成、L3 HTTP+DB 验收、L4 契约、L5 前端对齐",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test:unit": "node scripts/require-tests.js test:unit \"unit/**/*.test.js\" && node --test --test-concurrency=1 \"unit/**/*.test.js\"",
+    "test:db": "node scripts/require-tests.js test:db \"db/**/*.test.js\" && node --test --test-concurrency=1 \"db/**/*.test.js\"",
+    "test:integration": "node scripts/require-tests.js test:integration \"integration/**/*.test.js\" && node --test --test-concurrency=1 \"integration/**/*.test.js\"",
+    "test:contract": "node scripts/require-tests.js test:contract \"contract/**/*.test.js\" && node --test --test-concurrency=1 \"contract/**/*.test.js\"",
+    "test:e2e": "node scripts/require-tests.js test:e2e \"e2e/**/*.test.js\" && node --test --test-concurrency=1 \"e2e/**/*.test.js\"",
+    "test:frontend": "node scripts/require-tests.js test:frontend \"frontend/**/*.test.mjs\" && node --test --test-concurrency=1 \"frontend/**/*.test.mjs\"",
+    "test": "npm run test:unit && npm run test:db && npm run test:integration && npm run test:contract && npm run test:e2e",
+    "db:bootstrap": "node db/bootstrap.js",
+    "db:reset": "node db/bootstrap.js --reset",
+    "lint": "cd .. && eslint --config eslint.config.js tests server",
+    "depcruise": "cd .. && depcruise --config .dependency-cruiser.cjs server"
+  },
+  "devDependencies": {
+    "bcryptjs": "^2.4.3",
+    "dependency-cruiser": "^16.10.0",
+    "eslint": "^9.15.0",
+    "mysql2": "^3.11.5",
+    "supertest": "^7.0.0"
+  }
+}

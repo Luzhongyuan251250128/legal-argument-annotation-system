@@ -1,0 +1,167 @@
+name: ci
+
+# LAAS CI（qa-verify 所有；依据 docs/specs/qa-verify.md §3「lint/依赖规则」、§4 P1、§7 K11/
+# docs/decisions/decided-baseline.md B4）
+# 两个独立 job：
+#   backend-test：Node 24 + mysql:8.4 service → 安装测试依赖 → 引导测试库（database/schema_v2.sql，27 表）
+#                 → test:unit / test:db / test:integration / test:contract / test:e2e → lint → depcruise
+#   frontend    ：Node 20，不连 MySQL；P1–P3 零安装 `npm --prefix frontend test` + `run check`；
+#                 P4 起 `npm --prefix frontend ci` + test + check + build
+#
+# 凭据策略：仅来自 GitHub Secrets，不写入仓库；缺失即明显失败，不静默跳过。
+#   需配置 Secret: CI_MYSQL_ROOT_PASSWORD（mysql:8.4 service 的 root 口令；测试库为独立 *_test 库，
+#   引导脚本会强校验库名并以 root 重建 argument_annotator_v2_test，绝不触碰 argument_annotator(_v2)）。
+# 未启用项口径：某套件在对应阶段尚无测试文件时，步骤输出「未启用」并把结论记为 GAPS，
+#   不写成 PASS（见 tests/GAPS.md、tests/scripts/require-tests.js）。
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 非凭据项（可公开）；凭据来自 Secrets
+  TEST_DB_HOST: 127.0.0.1
+  TEST_DB_PORT: '3306'
+  TEST_DB_NAME: argument_annotator_v2_test
+  NODE_OPTIONS: --no-warnings
+
+jobs:
+  backend-test:
+    name: backend-test (Node 24 + MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ${{ secrets.CI_MYSQL_ROOT_PASSWORD }}
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    env:
+      # 测试库用 root（CI 为一次性容器；root 才能 DROP/CREATE 独立 *_test 库）
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: ${{ secrets.CI_MYSQL_ROOT_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: 安装测试依赖（tests/）
+        run: npm --prefix tests ci --no-audit --no-fund
+
+      - name: 引导测试库（database/schema_v2.sql → 27 表 + 种子）
+        run: npm --prefix tests run db:bootstrap
+
+      - name: test:unit（L1 零依赖，不连库）
+        run: npm --prefix tests run test:unit
+
+      - name: test:db（L0 DDL 门禁 + 约束边界门禁 55 例 + 基线夹具 loader；串行）
+        run: npm --prefix tests run test:db
+
+      - name: test:integration（P2 起启用；无测试文件时记“未启用”，不计通过）
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          files=(tests/integration/**/*.test.js)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::notice title=未启用::tests/integration 尚无 *.test.js（P2 交付），本步不计通过；见 tests/GAPS.md"
+          else
+            npm --prefix tests run test:integration
+          fi
+
+      - name: test:contract（L4 静态规则自检 + 旧接口 410 分批）
+        run: npm --prefix tests run test:contract
+
+      - name: test:e2e（P2/P3 起启用；无测试文件时记“未启用”，不计通过）
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          files=(tests/e2e/**/*.test.js)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::notice title=未启用::tests/e2e 尚无 *.test.js（P2/P3 交付），本步不计通过；见 tests/GAPS.md"
+          else
+            npm --prefix tests run test:e2e
+          fi
+
+      - name: lint（tests/ 0 error；server 旧代码 P1 为 warning 基线）
+        run: npm --prefix tests run lint
+
+      - name: depcruise（P1 全规则 warn 报告；P2 起 0 violation）
+        run: npm --prefix tests run depcruise
+
+  frontend:
+    name: frontend (Node 20，不连 MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: frontend 前置检查（package.json 与 test/check 脚本是否已交付）
+        id: fe_scripts
+        shell: bash
+        run: |
+          node -e "
+            const p = require('./frontend/package.json');
+            const s = p.scripts || {};
+            console.log('test=' + Boolean(s.test) + ' check=' + Boolean(s.check) + ' build=' + Boolean(s.build));
+          "
+          if node -e "const s=require('./frontend/package.json').scripts||{}; process.exit(s.test && s.check ? 0 : 1)"; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: frontend check（零依赖；P1–P3）
+        if: steps.fe_scripts.outputs.enabled == 'true'
+        run: npm --prefix frontend run check
+
+      - name: frontend test（零依赖；P1–P3 不安装依赖）
+        if: steps.fe_scripts.outputs.enabled == 'true'
+        run: npm --prefix frontend test
+
+      - name: 前端脚本未交付时的明示（记 GAP-007，不写通过）
+        if: steps.fe_scripts.outputs.enabled != 'true'
+        run: |
+          echo "::notice title=未启用::frontend/package.json 缺 test/check 脚本（frontend-dev 交付后自动启用；见 tests/GAPS.md GAP-007）"
+
+      - name: frontend build（P4 起启用：npm ci → build；产物 frontend/dist）
+        shell: bash
+        run: |
+          if node -e "const s=require('./frontend/package.json').scripts||{}; process.exit(s.build ? 0 : 1)"; then
+            npm --prefix frontend ci --no-audit --no-fund
+            npm --prefix frontend run build
+            test -d frontend/dist && echo "frontend/dist 已生成"
+          else
+            echo "::notice title=未启用::frontend/package.json 尚无 build 脚本（P4 交付 Vite 后启用），本步不计通过；见 tests/GAPS.md"
+          fi

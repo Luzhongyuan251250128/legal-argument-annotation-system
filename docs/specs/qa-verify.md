@@ -1,10 +1,11 @@
 # qa-verify 工作 spec（测试与质量保障）
 
-> 修订记录（2026-12-28，补充）：db-migration 已在其 `docs/specs/db-migration.md §6.3` / `docs/plans/db-migration.md T5` 落定夹具修正——`00_seed_base.sql` 固定补 user #31（roles `['annotator','adjudicator']`、can_export=0、口令 `test123456`；A/A′/B 无成员行，`c_base.sql` 写 #31 `member_role='ANNOTATOR'`）与 `documents #1` 的 `text_length_utf16=33`（原答复 27 为笔误，`propositions #1001 [4,12)` slice 不变）；本 spec 同步关闭 K13/GAP-006 并更新夹具说明与 TC-07b/08；K14/GAP-008（`documents/500` 示例路径）仍待确认。
+> 修订记录（2026-12-31，P1 落地回写；team-lead 授权 qa-verify 仅修订本角色 spec/plan）：按 P1 实际交付与已裁决口径回写，关闭 GAP-011/GAP-012/GAP-002。要点：①**R-DB-01 已裁**——`propositions #1001` 固定 **`[4,13)`**（`slice(4,13)==='，被告应当支付欠款'`），`[4,12)`（8 码元）废弃（本文件 2026-12-28 记录中的 `[4,12)` 表述以此为准）；`documents #1` `text_length_utf16=33`、`documents #2` 16 码元、`#1002 [5,15)`；②**约束边界测试按 db 交付为 55 例**（正向夹具 8 + N1–N13 16 + ①–⑫ 23 + `REF-*` 4 + `JSON-0..JSON-3` 4），errno 集合 `{0,1048,1062,1265,1364,1452,3819,1142}`，`legacy-docs.sample.json` 已交付（其 `documentId` 9001–9003 与 DB 夹具 id 不通用）；③**套件脚本实际写法**：`"<dir>/**/*.test.js"` 引号 glob + `--test-concurrency=1`（`node --test <目录>` 在 Node 24/Windows 报 `Cannot find module`），每个套件前置 `scripts/require-tests.js` 空套件守卫（0 文件 → 非 0 退出，不假绿），`lint`/`depcruise` 先 `cd ..` 置于仓库根；④**P1 实跑**（2026-12-31，本机 MySQL `26.7.0` / CI `mysql:8.4`）：`db:bootstrap` 27 表 + 种子、`test:unit` 12 文件 146 pass、`test:db` 35 项、`test:contract` 7 项、lint 0 error/134 warnings 基线、depcruise 0 error/0 warning/1 info、`frontend test` 81 pass 与 `run check` 0 失败；`test:integration`/`test:e2e` **未启用**（0 文件，GAP-009，不计通过）；L1 12 文件已齐（GAP-012 关闭）、第 60 码已入 kernel（GAP-002 关闭）；⑤本文件与 PLAN 只改 qa 角色文档，不改其他角色文档、不改业务代码、不执行 git。
+> 修订记录（2026-12-28，补充）：db-migration 已在其 `docs/specs/db-migration.md §6.3` / `docs/plans/db-migration.md T5` 落定夹具修正——`00_seed_base.sql` 固定补 user #31（roles `['annotator','adjudicator']`、can_export=0、口令 `test123456`；A/A′/B 无成员行，`c_base.sql` 写 #31 `member_role='ANNOTATOR'`）与 `documents #1` 的 `text_length_utf16=33`（原答复 27 为笔误；此处原写“`propositions #1001 [4,12)` slice 不变”，已由 2026-12-31 R-DB-01 裁决覆盖为 `[4,13)`）；本 spec 同步关闭 K13/GAP-006 并更新夹具说明与 TC-07b/08；K14/GAP-008（`documents/500` 示例路径）仍待确认。
 > 修订记录（2026-12-28，本轮）：按已裁决口径（B1–B5、K1–K12）与跨智能体答复（`docs/decisions/answers/{backend-modules,kernel-domain,db-migration,frontend-dev,qa-verify,docs-acceptance}.md`）更新并复核：测试库统一 `argument_annotator_v2_test`；DDL 源 `database/schema_v2.sql`（默认 27 表、P4 可选缓存 28 表）；夹具与约束脚本唯一归属 `database/fixtures/`（含 `run_constraint_tests.py`），取消 `tests/fixtures/baseline-*.js` 复制方案；`tests/db/` 只做门禁/适配与测试库生命周期；补 `tests/package.json` 脚本与 kernel 12 个 L1 文件落位；落实 `createApp`/`module.exports` 契约、统一信封、审计 10 事件映射、410 分批、`PropositionAdjudicationResultVO`/TC-16 形状、账号级权限；前端 L5 落 `tests/frontend/charIndex.test.mjs`、CI 独立 `frontend` job、手测路径以 `docs/specs/frontend-dev.md §6` 为准；补 `tests/GAPS.md` 与 docs 证据接口。复核修正：表数 27/28、事件数（9 类业务 + `ACCESS_DENIED`）、TC-14a/14b 无业务审计、TC-16/17g 形状、`tests/helpers` 与夹具职责、user #31 夹具缺口、TC-14a 路径 `documents/500` 与夹具 `documents #1` 不一致。只改本文件与 PLAN，未写测试代码、未执行 git。
 > 修订记录（前次，2026-12-28）：按现行设计文档（final_doc_text.txt 1001 行）更新 round7 N1–N3 复核状态与残留；修正 DDL 落点（`database/schema_v2.sql`）、L1 单测归属、`/exports` 下线阶段、MySQL 实例事实与若干条引用。
-> 角色：项目级智能体 `qa-verify`；约束来源：`.codebuddy/agents/qa-verify.md`；日期：2026-12-28。
-> 本轮范围：只修订本角色 spec/plan，不写测试代码、不修改业务源码、不修改 `database/`、`docs/` 其他文件、不执行 git。
+> 角色：项目级智能体 `qa-verify`；约束来源：`.codebuddy/agents/qa-verify.md`；日期：2026-12-28（2026-12-31 按 P1 落地回写）。
+> 本轮范围（2026-12-31）：仅修订本角色 `docs/specs/qa-verify.md`、`docs/plans/qa-verify.md`（team-lead 授权，对齐 P1 实际落地）；不修改业务源码、`database/`、`frontend/`、其他角色文档，不执行 git。
 
 ## 1. 角色与职责边界
 
@@ -28,18 +29,18 @@
 | `设计文档/_debate/final_doc_text.txt` §6.1（信封/错误码/幂等/校验次序）、§6.3–6.4（表 6-2～6-4b）、§6.5、§6.6、§6.8（权限/审计/幂等/字符索引）、§7.1 S1–S12、§7.3 表 7-0/7-1、§7.4 表 7-2、§7.5、§8.1 表 8-1、附录 B/C | 接口与 DB 断言的设计口径 |
 | `docs/decisions/answers/{backend-modules,kernel-domain,db-migration,frontend-dev,qa-verify,docs-acceptance}.md`（2026-12-28） | 已裁决/冻结口径与跨角色约定的直接引用源（与设计冲突处以已裁决口径为准并记 GAPS/交 docs 登记） |
 | `database/schema_v2.sql`（默认 27 表；P4 追加 `database/schema_v2_optional_cache.sql` → 28 表）、`database/fixtures/*.sql`、`database/fixtures/run_constraint_tests.py`、`database/README.md`（db 交付） | 目标 DDL/种子/夹具/约束边界测试的唯一真源；`_gen/_ddl_check.sql`、`_ddl_fixture_test.py` 仅为底稿/历史，运行与测试均不读取 |
-| `设计文档/_debate/round6_ddl_execution.md` | 8.4.9 实跑记录（22 正向 + N1～N13 现状基线，仅作对照） |
+| `设计文档/_debate/round6_ddl_execution.md` | 8.4.9 实跑记录（22 正向 + N1～N13 现状基线，仅作历史对照；当前以 db 交付的 55 例为准，见 §3 L0 行） |
 | `docs/specs/frontend-dev.md §6` | 手测路径唯一来源（引用写法按 DOC-Q2） |
 | `用例/06_追溯矩阵.md`（§7.1 模块/测试前缀、回填规则）、`用例/05_需求冲突与默认口径.md`、`用例/00_编写规范与术语约定.md`、`需求/00_SRS决策记录.md` | TC 编号、口径与范围外事项 |
 
-### 2.2 现状事实（影响测试设计）
+### 2.2 现状事实（影响测试设计；**2026-12-31 P1 收尾实况已更新，原 2026-12-28 描述见括号内**）
 
-- 仓库暂无测试、lint、CI 配置；`server/package.json` 仅 `start`/`dev`，无 `test`、无 devDependencies；`server/app.js` 当前在 require 时直接 `app.listen`，未导出 `app`（`createApp`/导出契约已由 B5 冻结，P2 落地）。
-- `server/utils/response.js` 当前信封仅 `{code,message,data}`，无 `bizCode/traceId`；新内核 `kernel/http` 统一信封已由 KD-Q1 冻结（59 码，`GONE_USE_VERSIONED_ANNOTATION_API` 待补为第 60 码），P2/P3 分步落地；P1–P2 旧保留路由仍旧信封，P3 切统一信封。
+- ~~仓库暂无测试、lint、CI 配置~~ → **P1 已交付**：`tests/`（骨架/门禁/loader/规则自检）、根级 `eslint.config.js`、`.dependency-cruiser.cjs`、`.github/workflows/ci.yml`；`server/package.json` 仍仅 `start`/`dev`（不改业务文件）；`server/app.js` 当前仍在 require 时直接 `app.listen`、未导出 `app`（`createApp`/导出契约已由 B5 冻结，P2 落地）。
+- `server/utils/response.js` 当前信封仅 `{code,message,data}`，无 `bizCode/traceId`；新内核 `kernel/http` 统一信封已由 KD-Q1 冻结（**2026-12-31 实况：`server/kernel/http/errors.js` 已含 60 码（59 + `GONE_USE_VERSIONED_ANNOTATION_API`），并有 `tests/unit/kernel/http.test.js` 断言**），P2/P3 分步落地；P1–P2 旧保留路由仍旧信封，P3 切统一信封。
 - 旧路由：`server/routes/adjudications.js:10` `POST /:id/adjudicate`；`server/routes/annotations.js:29,99,177` `:id/annotations*`、`:265` `:id/final`、`:331` `:id/review`；`server/app.js:32` 静态 `/exports` 挂载在鉴权之前；`audit_logs` 仅 `server/routes/admin.js:94,206`、`server/routes/tasks.js:446` 三处写入（旧列）。
-- 当前 `database/schema.sql` 为旧 12 表（库 `argument_annotator`，全程只读保留）；目标 DDL `database/schema_v2.sql`（库 `argument_annotator_v2`，默认 27 表；`granularity_comparisons` 在 `schema_v2_optional_cache.sql` 启用后为 28 表，P4 才用）；`database/fixtures/` 由 db 交付（P1 起分批）。
-- 运行环境：Node v24.18.0 / npm 12.2.1；qa/backend CI 用 Node 24，frontend job 用 Node 20；目标 MySQL ≥ 8.0.16（CHECK/STORED 生成列/复合外键生效），本机 8.4.9 已安装且 round6 有实跑记录；本机 3306 的 `MySQL267`（26.7.0）未验证；MySQL 测试凭据待用户提供（环境阻塞，GAP-001）。
-- `frontend/` 当前为单文件 `frontend/index.html`（零构建）；`frontend/package.json`（`type: module`、`test`/`check`）由 frontend-dev 在其 T6（P1）交付；P4 切 Vite `frontend/dist`。
+- 当前 `database/schema.sql` 为旧 12 表（库 `argument_annotator`，全程只读保留）；目标 DDL `database/schema_v2.sql`（库 `argument_annotator_v2`，默认 27 表；`granularity_comparisons` 在 `schema_v2_optional_cache.sql` 启用后为 28 表，P4 才用）；`database/fixtures/`（`00_seed_base`/`a`/`a_prime`/`b`/`c_base`、`run_constraint_tests.py` 55 例、`legacy-docs.sample.json`）**已交付并实跑**（P3 `c_tc_uc12_*.sql` 未交付）；`database/README.md` 为夹具命名真源。
+- 运行环境：Node v24.18.0 / npm 12.2.1；qa/backend CI 用 Node 24，frontend job 用 Node 20；目标 MySQL ≥ 8.0.16（CHECK/STORED 生成列/复合外键生效）；**本机 `127.0.0.1:3306` 实为 MySQL `26.7.0`（`MySQL Community Server - GPL`，已通过引导校验与实跑；原记“`MySQL267`（26.7.0）未验证”与“8.4.9 已安装”并存，实际以 `SELECT VERSION()` 原文为准）；CI 用 `mysql:8.4`**；MySQL 测试凭据已提供并实跑（GAP-001 CLOSED；凭据只走环境变量/本地被忽略的 `tests/.env`，不落盘）。
+- `frontend/` 为原生 ESM 结构（`api/`、`domain/`、`scripts/`、`tests/`、`index.html`，零构建）；`frontend/package.json`（`type: module`、`test`/`check`）**已交付并实跑**（`test` 81 pass/2 todo、`check` 20 文件 0 失败，GAP-007 CLOSED）；P4 切 Vite `frontend/dist`。
 
 ### 2.3 验收 TC 清单（表 7-1 定稿 26 行，一 TC 一场景）
 
@@ -133,7 +134,7 @@
 | # | 旧路径 | bizCode | 启用批次（前置） |
 |---|---|---|---|
 | 1–4 | `PUT /tasks/:id/assignees`、`PUT /tasks/:id/adjudicators`、`POST /tasks/bulk-assign`、`POST /tasks/bulk-adjudicators` | `GONE_TASK_LEVEL_ASSIGNMENT` | P2（前端 T13 清零后） |
-| 5–6 | `PUT /tasks/:id/annotations`、`POST /tasks/:id/annotations/submit` | `GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码，待 kernel 补入，GAP-002） | P2（前端 T8+T10 清零后） |
+| 5–6 | `PUT /tasks/:id/annotations`、`POST /tasks/:id/annotations/submit` | `GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码，**kernel 已补入并单测通过**；GAP-002 CLOSED） | P2（前端 T8+T10 清零后；契约行直接精确断言该 `bizCode`） |
 | 7 | `POST /tasks/:id/adjudicate` | `GONE_USE_PHASED_ADJUDICATION`（`replacementEndpoints` 10 条） | P2（T9 切命题裁定、旧裁定页入口退场后） |
 | 8–9 | `POST /labels`、`DELETE /labels/:code` | `GONE_LABELS_MANAGED_BY_GUIDE` | P2（T8 优先）；未清零顺延 P4/T19 |
 | 10 | `POST /exports` | `GONE_USE_TASK_EXPORT_API` | P3（与新建导出端点同批；同批移除 `/exports` 静态目录） |
@@ -141,13 +142,13 @@
 | 14 | `GET/POST /teaching/practice` | P4 定为 410 或 404（不套用现有 4 个 `GONE_*`） | P4（T18） |
 
 - 不列入 410（保留）：`GET /labels`、`GET /tasks/:id/labels`、`PUT /tasks/:id`、`POST /tasks/:id/reset`、`POST /tasks`（仅入参收紧）、`/auth/*`、`/users*`、`/admin/*`、`POST /documents/parse`、`POST /documents/extract-reason`。
-- **第 60 码状态**：B2 已裁决新增 `GONE_USE_VERSIONED_ANNOTATION_API` → 410；backend BE-Q2/BE-Q4 确认使用并于旧 handler 启用；但 kernel KD-Q1 冻结表为 59 码并注明“待 lead/backend 定”。需 kernel 在 `server/kernel/http/errors.js` 410 组补入并同步 `tests/unit/kernel/http.test.js`（kernel owner）后方可启用 #5/#6/#11–13；补登记前这些 410 契约行以 `bizCode:null` 占位 + GAP-002（`PENDING-CONTRACT`，不 skip、不计通过）。
+- **第 60 码状态（2026-12-31 已关闭）**：B2 已裁决新增 `GONE_USE_VERSIONED_ANNOTATION_API` → 410；kernel 已补入 `server/kernel/http/errors.js` 410 组并同步 `tests/unit/kernel/http.test.js`（`assert.equal(BIZ_CODE_HTTP.GONE_USE_VERSIONED_ANNOTATION_API, 410)`，60 码分组计数 401×3/403×7/404×5/409×17/410×5/422×22/500×1），`test:unit` 146 pass → **GAP-002 CLOSED**。故 #5/#6/#11–13 的 410 契约行在对应批次启用时可直接精确断言该 `bizCode`（不再需要 `bizCode:null` 占位）；契约测试文件本身仍属 P2/T8 交付（GAP-009）。
 
 ## 3. 测试分层与框架选型
 
 | 层 | 对象 | 工具 | 位置 | 落地阶段 |
 |---|---|---|---|---|
-| L0 约束/DDL | 27 表（P4 可选 28 表）建表、唯一键/生成列/CHECK/复合 FK；约束边界唯一实现 `database/fixtures/run_constraint_tests.py`（22 正向 + N1–N13 含 N7b/N11b/N11c + 新增 ①–⑫；⑬ 悬空指针归 db `verify_migration.sql`） | qa 门禁：`node:test` + `child_process` 调 python 脚本（传 `MYSQL_*`/`TEST_DB_NAME`），按退出码与输出判定；`tests/db/ddl.test.js` 用 `mysql2/promise` 读 `database/schema_v2.sql`（token 替换库名）建库并断表数 | `tests/db/`（`ddl-source.js`、`ddl.test.js`、`constraints.test.js`、`fixtures.js`） | P1 可写；运行需 db 交付 + MySQL 凭据 |
+| L0 约束/DDL | 27 表（P4 可选 28 表）建表、唯一键/生成列/CHECK/复合 FK；约束边界唯一实现 `database/fixtures/run_constraint_tests.py`（**db 交付 55 例**：正向夹具 8 + N1–N13 16 + ①–⑫ 23 + 参考 `REF-*` 4 + `JSON-0..JSON-3` 4；`JSON-*` 校验 `database/fixtures/legacy-docs.sample.json`，纯 JSON 不写库；⑬ 悬空指针归 db `verify_migration.sql`） | qa 门禁：`node:test` + `child_process` 调 python 脚本（传 `MYSQL_*`/`TEST_DB_NAME`），按退出码与输出判定（退出码 0、末行 `ALL_PASS`、合计行 `PASS==总数/FAIL==0`、无 `[FAIL]`/`SOME_FAILED`、`[PASS]` 项数 ≥ 55、errno 集合 `{0,1048,1062,1265,1364,1452,3819,1142}` 且 1062/1452/3819/1265 必现、输出 `target db : argument_annotator_v2_test`）；`tests/db/ddl.test.js` 用 `mysql2/promise` 读 `database/schema_v2.sql`（token 替换库名）建库并断表数 | `tests/db/`（`ddl-source.js`、`ddl.test.js`、`constraints.test.js`、`fixtures.js`、`bootstrap.js`、`bootstrap-guard.test.js`、`fixtures.test.js`） | P1 已实跑通过（2026-12-31：55/55 `ALL_PASS`，`test:db` 35 项全绿） |
 | L1 单元 | `server/domain/*` 纯函数与 `kernel/*`：12 个冻结文件（见 §5）由 kernel-domain 落位 | `node:test` + `node:assert/strict`，CommonJS，零外部依赖、不连库、fake 内联 | `tests/unit/{domain,kernel}/`（qa 建目录骨架 + `.gitkeep`） | kernel 模块落地即跑；P2 全量验收 |
 | L2 服务集成 | 15 个 DocEvent 守卫与 9/11 态投影、成员独立性、乐观锁、账号级权限、AuditService、IdempotencyStore（经 HTTP 端点 + SQL 断言，不 require 内部模块） | `node:test` + `supertest(createApp({pool}))` 或导出 `app` + `mysql2/promise` + `tests/db/fixtures.js` | `tests/integration/` | P2–P3 |
 | L3 HTTP+DB 验收 | 表 7-1 的 26 条 TC，同时断言响应与 DB | `supertest`（P2 起 `app` 可导出，require 不 listen）或 `createApp({pool})`；P2 前仅子进程 `PORT=<随机>` + `fetch` 探活 `/health` | `tests/e2e/` | P2–P3 |
@@ -162,7 +163,7 @@
 - **DDL 源**：`database/schema_v2.sql` 为唯一正式源（字面 token `argument_annotator_v2` 全文替换为 `${TEST_DB_NAME}`）；默认 27 表（P1–P3），P4 追加 `database/schema_v2_optional_cache.sql` 后 28 表。**仅当 `schema_v2.sql` 尚未交付时**，P1 过渡读 `设计文档/_gen/_ddl_check.sql`（替换 `laas_check`→`${TEST_DB_NAME}`）并在 `tests/GAPS.md` 标过渡；`schema_v2.sql` 落地后删除过渡分支。每次 bootstrap 输出 `DDL source: <path> sha256=<hash>`；不手工维护第二份 DDL。种子（admin #1、指南 #1 v1.2、关系类型 1–5、要素类型 1–12）随 `schema_v2.sql` 末段加载；夹具不重插种子。
 - **MySQL 版本与模式校验**：bootstrap 执行 `SELECT VERSION(), @@sql_mode, @@version_comment`；版本 ≥ `8.0.16`（拒绝 MariaDB、拒绝 <8.0.16，报“CHECK/STORED 生成列不生效，不能作为验收结果”）；`@@sql_mode` 须含 `STRICT_TRANS_TABLES`（缺失则中止或会话级设置并记录）；strict 缺无默认 NOT NULL 列报 1364；连接 `charset:'utf8mb4'`。目标 8.4.9 有 round6 实跑记录；不把“8.0.16 实测”写进结论。
 - **凭据缺失策略**：`TEST_DB_HOST/PORT/USER/PASSWORD` 未配置或连接被拒时，DB 相关脚本（bootstrap、`test:db`、`test:integration`、`test:e2e`、fixtures loader）**立即非 0 退出**并打印固定文案（缺哪些变量、暂停范围、GAP-001）；禁止 `skip`/空跑充通过；`tests/GAPS.md` 记 `GAP-001 BLOCKED-CREDENTIALS`，owner=team-lead/用户。CI 用 `services: mysql:8.4`（账密来自 Secrets）；本地不提交凭据。
-- **夹具（唯一归属 `database/fixtures/`）**：`00_seed_base.sql`（夹具用户 `#8/#11/#12/#21/#99` + `#31`（roles `['annotator','adjudicator']`、`can_export=0`、A/A′/B 不建成员行；`c_base.sql` 写 #31 `member_role='ANNOTATOR'` 行供 TC-08），真实 bcrypt hash，明文 `test123456`；admin 种子 `123456`）、`a.sql`、`a_prime.sql`、`b.sql`、`c_base.sql`、P3 `c_tc_uc12_*.sql`；纯数据 INSERT，不含 DDL/种子/`USE`/`CREATE DATABASE`，整文件可执行；固定 id/长度以 db `docs/specs/db-migration.md §6.3`、`docs/plans/db-migration.md T5` 与 `database/README.md` 为准。旧文书 charIndex 回归：`documents #1` `text_length_utf16=33`（db 修正，原 27 为笔误，`propositions #1001 [4,12)` slice 仍为 `，被告应当支付欠款`）；`a_prime.sql` 的 `documents #2` 提供增补平面字符/代理对样例。`tests/db/fixtures.js` 仅做“重建 `argument_annotator_v2_test` → 加载 `00_seed_base.sql` + 指定基线 SQL → 暴露固定 ID 映射（并从测试库 `users` 回读 `id→username`，避免用户名硬编码）→ `cleanup()`”，不另写一份夹具 SQL；`tests/fixtures/baseline-{A,Aprime,B,C}.js`、`tests/fixtures/users.js` 取消（不留两份）。C 参数化按 `variant` 选 `c_tc_uc12_<variant>.sql`；TC 专有请求差异由 qa 在测试内追加参数化 SQL。
+- **夹具（唯一归属 `database/fixtures/`）**：`00_seed_base.sql`（夹具用户 `#8/#11/#12/#21/#99` + `#31`（roles `['annotator','adjudicator']`、`can_export=0`、A/A′/B 不建成员行；`c_base.sql` 写 #31 `member_role='ANNOTATOR'` 行供 TC-08），真实 bcrypt hash，明文 `test123456`；admin 种子 `123456`）、`a.sql`、`a_prime.sql`、`b.sql`、`c_base.sql`、`legacy-docs.sample.json`（**已交付**，旧文书回归样例 3 份：`documentId` 9001–9003、`propCode` `p1..p4`、`relCode` `r1/r2`，与 DB 夹具 `#101..#105`/`#301..#303` **不是同一套 id，不得混用**）、P3 `c_tc_uc12_*.sql`（未交付，P3）；纯数据 INSERT，不含 DDL/种子/`USE`/`CREATE DATABASE`，整文件可执行；固定 id/长度以 db `docs/specs/db-migration.md §6.3`、`docs/plans/db-migration.md T5` 与 `database/README.md` 为准。旧文书 charIndex 回归（**R-DB-01 已裁**）：`documents #1` `text_length_utf16=33`（db 修正，原 27 为笔误）；`propositions #1001` 区间为 **`[4,13)`**（`slice(4,13)==='，被告应当支付欠款'`；原记 `[4,12)` 只有 8 码元、与 9 字期望串不可能同时成立，已废弃）；`a_prime.sql` 的 `documents #2`（`text_length_utf16=16`）+ `propositions #1002 [5,15)` → `slice(5,15)==='被告😀应当支付欠款'`（代理对占 2 码元）。`tests/db/fixtures.js` 仅做“重建 `argument_annotator_v2_test` → 加载 `00_seed_base.sql` + 指定基线 SQL → 暴露固定 ID 映射（并从测试库 `users` 回读 `id→username`，避免用户名硬编码）→ `cleanup()`”，不另写一份夹具 SQL；`tests/fixtures/baseline-{A,Aprime,B,C}.js`、`tests/fixtures/users.js` 取消（不留两份）。C 参数化按 `variant` 选 `c_tc_uc12_<variant>.sql`（P1 未交付时以 `c_base.sql` 追加）；TC 专有请求差异由 qa 在测试内追加参数化 SQL。**基线 A′/B 为自包含全量行**（不叠加 `a.sql`），单/多版本变体 #31/#32 同文件按 TC 取用；A′/B 另含独立链 `tasks #90`/`task_documents #45`/`documents #2`/`propositions #1002`/`annotation_versions #33`。夹具行数快照（P1 实测，用于回归）：A = documents 1 / tasks 1 / task_documents 1 / members 3 / unique_proposition_sets 1 / unique_propositions 5 / annotation_versions 3 / propositions 1 / relations 3 / relation_endpoints 7 / 其余 0；A′ = documents 2 / tasks 2 / task_documents 2 / annotation_versions 4 / propositions 2 / adjudications 1（#55）；B = A′ + `diagram_layouts` 1；C = documents 4 / tasks 3（#87/#88/#89）/ task_documents 4（#41/#42/#43/#44）/ members 11 / unique_proposition_sets 3 / annotation_versions 8 / relations 6 / relation_endpoints 14 / unique_relation_sets 1（#704）/ adjudications 4 / expert_referrals 4（#71–#74）/ export_snapshots 1（#902）。
 - **并发**：TC-UC12-12 ⑤ 需同 key 两个并发请求（同一 app/连接池或等价并发），断言恰一个 `replayed:false`、另一个 `replayed:true`、幂等/唯一集/快照各 1 行；并发子例单独运行、带超时，失败不得自动重试掩盖竞态。
 - **lint/依赖规则**：根级 `eslint.config.js`（flat config）覆盖 `tests/` 与 `server/`（`eslint --config ../eslint.config.js . ../server`，只读执行，不改业务文件）；`dependency-cruiser` 按设计 §3.4 表 3-3 与 ADR-02/05/06：DAG `kernel/domain ← guide ← task ← annotation ← adjudication ← export`、`teaching` 仅 `guide/domain/annotation` 只读端口、`adjudication` 不直接 import `annotation/repo` 或不写 `unique_*/relations/propositions` SQL、`api` 层 0 条 SQL、仅 WorkflowPort 写 `tasks/task_documents` 状态列、domain 不依赖 `mysql2/express/db`。P1 仅对既有 `server/routes` 出报告（warning），P2 模块目录建立后转 error。
 - 覆盖率不设硬阈值；质量门 = “26 条 TC 全部执行且 0 skip + 依赖规则 0 违规 + lint 0 error + 有实跑证据（含 MySQL 版本/DDL 源原文）”。
@@ -171,8 +172,8 @@
 
 | 阶段 | qa-verify 交付 | 阶段验收标志 |
 |---|---|---|
-| **P1 数据模型与基础设施** | `tests/package.json` + 目录骨架 + `tests/README.md`/`GAPS.md`；测试库引导（`argument_annotator_v2_test`、`schema_v2.sql` 27 表、版本/库名/模式校验）；`tests/db/{ddl.test.js,constraints.test.js}`（门禁调用 db 脚本）；`tests/db/fixtures.js` loader；`/health` 探活（子进程）；ESLint/dependency-cruiser 基线；CI 双 job 骨架（`backend-test` + `frontend`） | 有凭据时 `node tests/db/bootstrap.js` 建 27 表成功并输出 `DDL source`；`npm --prefix tests run test:db` 全绿（22 正向 + N1–N13 含 N7b/N11b/N11c + ①–⑫，errno 对齐 db 清单）；错误库名/MySQL<8.0.16/MariaDB/sql_mode 缺 STRICT 中止；确认未触碰 `argument_annotator`/`argument_annotator_v2`；lint/depcruise 出报告；CI 可跑。**无凭据时：GAP-001 BLOCKED-CREDENTIALS，交付标“已写未跑”，不写通过** |
-| **P2 状态机与服务层** | L1 单测验收（kernel 12 文件，`npm --prefix tests run test:unit`）；`tests/integration/{workflow,permission,idempotency,audit}.test.js`（HTTP+SQL）；旧接口 410 **P2 写路径批**契约测试；`/health` 旧信封断言；未知路由 404 kernel 处理器断言 | L1 全绿（59 码 + B2 补入后 60 码）；15 个 DocEvent 正/负向经端点覆盖；9 态/11 态投影、账号级权限、审计 10 事件映射、幂等/乐观锁断言通过；P2 写路径 410 批次按前端清零就绪启用（4 个 `GONE_*` + 旧 annotations 写路径新码）；未启用批记 GAPS，不 skip；depcruise 对 modules/kernel/domain 转 error |
+| **P1 数据模型与基础设施** | `tests/package.json` + 目录骨架 + `tests/README.md`/`GAPS.md`；测试库引导（`argument_annotator_v2_test`、`schema_v2.sql` 27 表、版本/库名/模式校验）；`tests/db/{ddl.test.js,constraints.test.js}`（门禁调用 db 脚本）；`tests/db/fixtures.js` loader；`/health` 探活（子进程）；ESLint/dependency-cruiser 基线；CI 双 job 骨架（`backend-test` + `frontend`） | 有凭据时 `node tests/db/bootstrap.js` 建 27 表成功并输出 `DDL source`；`npm --prefix tests run test:db` 全绿（db 交付 55 例：正向夹具 8 + N1–N13 16 + ①–⑫ 23 + `REF-*` 4 + `JSON-0..JSON-3` 4，errno 对齐 db 清单）；错误库名/MySQL<8.0.16/MariaDB/sql_mode 缺 STRICT 中止；确认未触碰 `argument_annotator`/`argument_annotator_v2`；lint/depcruise 出报告；CI 可跑。**无凭据时：GAP-001 BLOCKED-CREDENTIALS，交付标“已写未跑”，不写通过**。**2026-12-31 P1 实跑（已达成，本机 MySQL 26.7.0）**：`db:bootstrap` exit 0 `tables=27/27`（`DDL source: database/schema_v2.sql sha256=5f53fc12…`）；`test:db` 35 项全绿（guard 12 / constraints 6＝db 脚本 55/55 `ALL_PASS` / ddl 10 / fixtures 7）；`test:unit` 12 文件 **146 pass**；`test:contract` 7 项（ESLint/depcruise 规则自检）；`lint` 0 error / 134 warnings（旧代码基线）；`depcruise` 0 error / 0 warning / 1 info（93 modules / 163 deps）；`npm --prefix frontend test` 81 pass / 2 todo、`run check` 0 失败。**未启用（不计通过）**：`test:integration`、`test:e2e`（0 文件，GAP-009）；`test:frontend`（P4）；CI 远端待 push + 配置 Secret `CI_MYSQL_ROOT_PASSWORD` |
+| **P2 状态机与服务层** | L1 单测验收（kernel 12 文件，`npm --prefix tests run test:unit`）；`tests/integration/{workflow,permission,idempotency,audit}.test.js`（HTTP+SQL）；旧接口 410 **P2 写路径批**契约测试；`/health` 旧信封断言；未知路由 404 kernel 处理器断言 | L1 全绿（**12 文件 146 pass 已于 2026-12-31 达成；60 码含 `GONE_USE_VERSIONED_ANNOTATION_API` 已入 kernel + `http.test.js`**）；15 个 DocEvent 正/负向经端点覆盖；9 态/11 态投影、账号级权限、审计 10 事件映射、幂等/乐观锁断言通过；P2 写路径 410 批次按前端清零就绪启用（4 个 `GONE_*` + 旧 annotations 写路径新码，`bizCode` 直接精确断言）；未启用批记 GAPS（GAP-009），不 skip；depcruise 对 modules/kernel/domain 转 error |
 | **P3 裁定硬校验/权限/快照/导出** | `tests/e2e/uc12/TC-UC12-01…17.test.js`（23 条含子例与 /a–/g）、`tests/e2e/uc11/TC-UC11-10.test.js`、`tests/e2e/uc14/TC-UC14-12/13.test.js`；权限/审计/幂等/并发/修订重绑专项；契约测试补 P3 批（`POST /exports`、`GET annotations/final/review` 410、`/exports` 静态不可访问、保留路由统一信封、未知路由 404）；SQL 与依赖规则检查 | 26 条 TC 全部执行通过（0 skip）；每条均有 HTTP+DB 断言；权限 403、审计 10 事件映射、幂等重放/异 hash、BR-82 重绑、导出一致性、TC-16/17g 形状通过；P3 410 批全部命中且读路径不在 P2 提前 410；`/health` 切统一信封；`/exports` 静态不可访问；dependency-cruiser 0 违规、api 0 SQL；`finalVersion.js`/`utils/response.js` 移除后无引用 |
 | **P4 教学与前端收尾** | `tests/e2e/teaching/`（UC-16～18 关键判据：机器只出差异不判对错、跨班隔离、双轨复评、生产/教学表隔离）；`tests/frontend/charIndex.test.mjs`（ESM 共享向量对齐）；执行 `npm --prefix frontend test`/`check`/`build`；P4 可选缓存 28 表校验；补齐 `tests/GAPS.md` 与最终证据包 | 教学数据不进入生产表；student/teacher 越权 403 且有 `ACCESS_DENIED` 审计；前端自测与 L5 向量对齐通过；`npm --prefix frontend run build` 产物 `frontend/dist` 可访问；可选缓存启用后 28 表通过；GAPS 最终状态清零或全部有 owner 结论；手测按 `docs/specs/frontend-dev.md §6` 逐项登记，不写“计划手测=通过” |
 
@@ -183,21 +184,25 @@ tests/
 ├─ package.json                 # 脚本（见下；devDependencies 见 §3 选型与运行约定）
 ├─ README.md                    # 运行前提、环境变量、测试库/DDL 源说明、命令
 ├─ GAPS.md                      # 缺口清单（qa 唯一维护，列与状态见 §6.3）
-├─ config/env.js                # 读 TEST_DB_* / TEST_BASE_URL；TEST_DB_NAME 默认 argument_annotator_v2_test；库名/连接强校验
-├─ helpers/db.js                # 连接池、truncateBusinessTables、只读测试库断言工具
-├─ helpers/http.js              # 子进程探活（P2 前）/ supertest(createApp({pool})) 或导出 app 封装、登录取 token
-├─ helpers/assert.js            # 信封断言、dbBizCode 表、审计映射单点、VO/ValidationIssue/DiagramCheckReport 断言
-├─ db/bootstrap.js              # 校验版本/sql_mode/库名 → 建库 → 执行 schema_v2.sql（+可选缓存）→ 输出表数与 DDL source
-├─ db/ddl-source.js             # 读 database/schema_v2.sql（缺失时过渡 _ddl_check.sql 并标 GAPS）并替换库名
-├─ db/ddl.test.js               # 表数 27（P4 可选 28）、关键表/列/约束存在
-├─ db/constraints.test.js       # 门禁：python database/fixtures/run_constraint_tests.py（env 传 MYSQL_* + TEST_DB_NAME），按退出码/ALL_PASS 判定
-├─ db/fixtures.js               # 重建测试库 → 00_seed_base.sql + a/a_prime/b/c_base/c_tc_uc12_* → 固定 ID 映射 → cleanup()
-├─ fixtures/ids.js              # 期望常量（ID、口令常量、期望计数；不含 SQL 行数据）
+├─ config/env.js                # 读 TEST_DB_* / TEST_BASE_URL；TEST_DB_NAME 默认 argument_annotator_v2_test；库名/连接强校验 + 版本/sql_mode 判定
+├─ scripts/require-tests.js     # 空套件守卫：0 匹配文件 → 打印「未启用 / 不计通过」并非 0 退出（避免 node --test 0 文件的假绿）
+├─ helpers/db.js                # 连接池、truncateBusinessTables、只读测试库断言工具、受保护库元数据快照（只读 information_schema）
+├─ helpers/http.js              # 子进程探活（P2 前）/ 进程内 loadApp() + supertest(createApp({pool}))（P2 起，需 B5 导出契约）、登录取 token
+├─ helpers/assert.js            # 统一信封 + traceId 断言、审计 (event_type, action, result) 映射单点、VO/ValidationIssue/DiagramCheckReport 断言
+├─ db/bootstrap.js              # 校验版本/sql_mode/库名 → 重建库 → 执行 schema_v2.sql（+--with-cache 可选缓存）→ 输出表数与 DDL source；CLI db:bootstrap / db:reset
+├─ db/ddl-source.js             # 读 database/schema_v2.sql（唯一真源，无过渡源）并替换库名 token；解析表名/哈希
+├─ db/ddl.test.js               # 表数 27（P4 可选 28）、DDL 与库内 CHECK/FK/UNIQUE/STORED 生成列双向比对、种子
+├─ db/constraints.test.js       # 门禁：python database/fixtures/run_constraint_tests.py（env 传 MYSQL_* + TEST_DB_NAME），按退出码/ALL_PASS/合计行/项数≥55/errno 集合判定
+├─ db/bootstrap-guard.test.js   # 库名强校验 / 版本与 sql_mode / 缺凭据与非法库名的 CLI 非 0 退出（不连库）
+├─ db/fixtures.js               # 重建测试库 → 00_seed_base.sql + a/a_prime/b/c_base(+ variant/extra) → 固定 ID 映射 + users 回读 → cleanup()
+├─ db/fixtures.test.js          # 基线 A/A′/B/C 表 7-0 固定 ID 与行数 + cleanup 回 schema+seed + 两次 setup 互不影响
+├─ fixtures/ids.js              # 期望常量（ID、口令常量、期望计数、基线文件名；不含 SQL 行数据）
 ├─ unit/domain/{charRange,overlapPolicy,mappingPolicy,relationKey,relationValidator,diagram,granularity}.test.js  # kernel-domain 落位
 ├─ unit/kernel/{http,tx,identity,audit,snapshot}.test.js  # kernel-domain 落位
-├─ integration/{workflow,permission,idempotency,audit}.test.js
-├─ contract/legacy-410.test.js  # BE-Q2 14 行清单、分批、replacementEndpoints、保留路由不 410
-├─ contract/http-probe.test.js  # /health（P1–P2 旧信封 / P3 统一信封）、未知路由 404、/exports 静态下线（P3）
+├─ integration/{workflow,permission,idempotency,audit}.test.js   # P2 起（当前 0 文件 → 守卫非 0，GAP-009）
+├─ contract/static-rules.test.js # P1 已交付：ESLint/depcruise 规则自检（api 0 SQL、domain 纯规则层、非 WorkflowPort 写状态列、跨模块端口）
+├─ contract/legacy-410.test.js  # BE-Q2 14 行清单、分批、replacementEndpoints、保留路由不 410（P2 起）
+├─ contract/http-probe.test.js  # /health（P1–P2 旧信封 / P3 统一信封）、未知路由 404、/exports 静态下线（P3）（P2 起）
 ├─ e2e/uc12/TC-UC12-01.test.js … TC-UC12-17.test.js（23 条，含 04a/b/c、05a/b、07a/b、10a/b、14a/b）
 ├─ e2e/uc11/TC-UC11-10.test.js
 ├─ e2e/uc14/TC-UC14-12.test.js、TC-UC14-13.test.js
@@ -210,51 +215,51 @@ eslint.config.js                # 根级 flat config（tests + server 只读）
 ```
 
 - 命名规则：测试文件与 `test()`/`describe()` 名称必须包含 TC 原编号（如 `TC-UC12-04a`、`TC-UC14-13`），一 TC 一文件或一 describe 块；子例（04a/b/c、05a/b、07a/b、10a/b、14a/b）独立成条、不合并；参数化子例 `TC-UC12-17` 用子测试名 `TC-UC12-17/a` … `/g` 并在汇总中逐项列出；spec reporter 输出可 grep 到 TC 编号。
-- `tests/package.json` 脚本（cwd=`tests/`；`node --test` 传目录递归发现 `*.test.js`，不用 `**` glob 以兼容 Windows cmd）：
+- `tests/package.json` 脚本（cwd=`tests/`；**2026-12-31 P1 实跑修正**：Node 24/Windows 下 `node --test <目录>` 会报 `Cannot find module ...\tests\unit`，故改用引号包裹的 `**` glob；`node --test` 传 glob 在 0 个匹配文件时退出码为 0（会假绿），故每个套件脚本前置 `scripts/require-tests.js` 空套件守卫：0 文件 → 打印「未启用 / 不计通过」并**非 0 退出**；`lint`/`depcruise` 先 `cd ..` 把 basePath 设为仓库根）：
 
 ```json
 {
   "scripts": {
-    "test:unit": "node --test --test-concurrency=1 unit/",
-    "test:db": "node --test --test-concurrency=1 db/",
-    "test:integration": "node --test --test-concurrency=1 integration/",
-    "test:contract": "node --test --test-concurrency=1 contract/",
-    "test:e2e": "node --test --test-concurrency=1 e2e/",
-    "test:frontend": "node --test --test-concurrency=1 frontend/",
+    "test:unit": "node scripts/require-tests.js test:unit \"unit/**/*.test.js\" && node --test --test-concurrency=1 \"unit/**/*.test.js\"",
+    "test:db": "node scripts/require-tests.js test:db \"db/**/*.test.js\" && node --test --test-concurrency=1 \"db/**/*.test.js\"",
+    "test:integration": "node scripts/require-tests.js test:integration \"integration/**/*.test.js\" && node --test --test-concurrency=1 \"integration/**/*.test.js\"",
+    "test:contract": "node scripts/require-tests.js test:contract \"contract/**/*.test.js\" && node --test --test-concurrency=1 \"contract/**/*.test.js\"",
+    "test:e2e": "node scripts/require-tests.js test:e2e \"e2e/**/*.test.js\" && node --test --test-concurrency=1 \"e2e/**/*.test.js\"",
+    "test:frontend": "node scripts/require-tests.js test:frontend \"frontend/**/*.test.mjs\" && node --test --test-concurrency=1 \"frontend/**/*.test.mjs\"",
     "test": "npm run test:unit && npm run test:db && npm run test:integration && npm run test:contract && npm run test:e2e",
     "db:bootstrap": "node db/bootstrap.js",
     "db:reset": "node db/bootstrap.js --reset",
-    "lint": "eslint --config ../eslint.config.js . ../server",
-    "depcruise": "depcruise --config ../.dependency-cruiser.cjs ../server"
+    "lint": "cd .. && eslint --config eslint.config.js tests server",
+    "depcruise": "cd .. && depcruise --config .dependency-cruiser.cjs server"
   }
 }
 ```
 
-  `test:frontend` 于 P4 启用（不并入 `test` 默认链，避免 P1–P3 空目录/跨包依赖误报）；`npm --prefix tests run <script>` 均可从仓库根执行。未安装依赖时 L1 可等价 `node --test --test-concurrency=1 tests/unit/`（仓库根）。
+  `test:frontend` 于 P4 启用（不并入 `test` 默认链，避免 P1–P3 空目录/跨包依赖误报）；`npm --prefix tests run <script>` 均可从仓库根执行。未安装依赖时 L1 可等价 `node --test --test-concurrency=1 "tests/unit/**/*.test.js"`（仓库根；**不要**用 `node --test tests/unit/`，目录参数在当前 Node/Windows 报 `Cannot find module`）。`npm test` 链在 P1 会停在 `test:integration`（无文件 → 守卫非 0 退出），属有意行为，不把未启用写成通过。
 
 ## 6. 现状下可立即编写 vs 需等实现（缺口清单）
 
 ### 6.1 现状
 
-**现在就能写（无凭据可写但部分需凭据才可跑）**
-- 测试工程骨架：`tests/package.json`、`tests/README.md`、`tests/GAPS.md`、`tests/config/env.js`、`tests/helpers/{db,http,assert}.js`、`tests/db/{bootstrap,ddl-source,ddl.test,constraints,fixtures}.js` 骨架、`tests/fixtures/ids.js`、`tests/unit/{domain,kernel}/.gitkeep`。
-- 测试库生命周期与 DDL 门禁：`tests/db/ddl-source.js`/`bootstrap.js`/`ddl.test.js`；`tests/db/constraints.test.js` 门禁适配（调用 `database/fixtures/run_constraint_tests.py`）。
-- 静态质量门：根级 ESLint / dependency-cruiser / CI 双 job 骨架（P1 仅报告）。
-- L1 运行入口：`test:unit`（等 kernel 落 12 个文件即跑；零依赖无需 `npm install`）。
-- `/health` 子进程探活（仅确认服务可启动；旧信封只断言 HTTP 200 + `code===0`）。
+**现在就能写（无凭据可写但部分需凭据才可跑）** —— **P1 已全部交付并实跑（2026-12-31）**：
+- 测试工程骨架：`tests/package.json`、`tests/README.md`、`tests/GAPS.md`、`tests/config/env.js`、`tests/scripts/require-tests.js`、`tests/helpers/{db,http,assert}.js`、`tests/db/{bootstrap,ddl-source,fixtures}.js`、`tests/db/{bootstrap-guard,ddl,constraints,fixtures}.test.js`、`tests/fixtures/ids.js`、`tests/contract/static-rules.test.js`（`tests/unit/{domain,kernel}/.gitkeep` 未建：kernel 的 12 个 L1 文件已先落位）。
+- 测试库生命周期与 DDL 门禁：`tests/db/ddl-source.js`/`bootstrap.js`/`ddl.test.js`（27 表双向比对）；`tests/db/constraints.test.js` 门禁适配（调用 `database/fixtures/run_constraint_tests.py`，55/55 `ALL_PASS`）。
+- 静态质量门：根级 `eslint.config.js` / `.dependency-cruiser.cjs` / `.github/workflows/ci.yml` 双 job 骨架（P1 仅报告，`tests/contract/static-rules.test.js` 自检规则能检出违规样本）。
+- L1 运行入口：`test:unit`（kernel 12 文件已齐，146 pass；零依赖无需 `npm install`）。
+- `/health` 子进程探活（仅确认服务可启动；旧信封只断言 HTTP 200 + `code===0`，`helpers/http.js#probeHealth`）。
 - 前端 L5（P4）与手测检查表模板：等 `frontend/domain/charIndex.js` 导出稳定后写 `tests/frontend/charIndex.test.mjs`；`tests/acceptance/manual-checklist.md` 按 `docs/specs/frontend-dev.md §6` 列条。
 
 **需等实现/交付（记入 `tests/GAPS.md`）**
-1. `database/schema_v2.sql`（db 交付；若 P1 开工时未交付，过渡读 `_gen/_ddl_check.sql` 并标 GAPS，交付后删除过渡分支）与 `database/fixtures/`（含 `run_constraint_tests.py`）。
-2. MySQL 测试凭据与环境（`TEST_DB_*`；目标 ≥8.0.16，优先 8.4.9）——`GAP-001 BLOCKED-CREDENTIALS`。
+1. ~~`database/schema_v2.sql` 与 `database/fixtures/`（含 `run_constraint_tests.py`）~~ **已交付**（2026-12-31 实跑，GAP-005 CLOSED；过渡源 `_gen/_ddl_check.sql` 按本 spec 不再使用）。
+2. ~~MySQL 测试凭据与环境~~ **已提供并实跑**（本机 `127.0.0.1:3306` = MySQL `26.7.0`，`@@version_comment="MySQL Community Server - GPL"`，`@@sql_mode` 含 `STRICT_TRANS_TABLES`；GAP-001 CLOSED；CI 用 `mysql:8.4`，需 Secret `CI_MYSQL_ROOT_PASSWORD`）。
 3. `server/app.js` 导出 `app`/`createApp` 且 require 不 listen（B5 已冻结，P2 落地）；`server/db.js` 默认 `DB_NAME='argument_annotator_v2'`；`DB_HOST/PORT/USER/PASSWORD` 沿用。
-4. 统一信封与 `kernel/http/errors`（59 码 + `GONE_USE_VERSIONED_ANNOTATION_API` 补入 → 60 码）；`X-Trace-Id`、`notFoundHandler`/`errorHandler`（P2 起未知路由 404/500；P3 保留路由统一信封、`/health` 统一信封）。
-5. `server/modules/*/{api,service,repo,domain}` 与 `kernel/*`、`domain/*` 落地；kernel 12 个 L1 文件落位。
+4. ~~kernel `GONE_USE_VERSIONED_ANNOTATION_API` 第 60 码~~ **已补入**（`server/kernel/http/errors.js` 410 组 + `tests/unit/kernel/http.test.js` 断 410；GAP-002 CLOSED）；`X-Trace-Id`、`notFoundHandler`/`errorHandler` 与 `kernel/http` 已落地，P2 起未知路由 404/500；P3 保留路由统一信封、`/health` 统一信封（GAP-004）。
+5. `server/modules/*/{api,service,repo,domain}`、`kernel/*`、`domain/*` 落地（kernel 5 子包与 domain 已到位，`modules/*/api` 骨架已出现）；**kernel 12 个 L1 文件已齐**（GAP-012 CLOSED）。
 6. 表 7-1 涉及的全部接口（BE-Q1 已冻结清单）：任务 CRUD/E01/terminate/reset、`…/members`、`proposition-versions/*`、`relation-versions/*`、`proposition-adjudication/*`、`relation-adjudication/*`（含 expert-referrals/proposition-revisions/diagram）、`/tasks/:taskId/exports`、`/exports/:exportId/download`、`/tasks/:taskId/documents/:documentId/result`、`PUT /admin/users/:id/can-export`、指南写/读、教学 P4 等。
-7. 旧接口 410 分批启用（BE-Q2 14 行；P2 写路径批、P3 导出/读路径批、P4 教学）与 kernel 第 60 码补登记；P3 `/exports` 静态目录移除、`utils/response.js`/`finalVersion.js` 清除。
-8. 审计 10 事件（9 类业务 + `ACCESS_DENIED`）写入点（现仅 3 处旧列）、`audit_logs` 新列路由改造与 db 切表同批；幂等表/只读快照机制。
-9. `teaching_*`（P4）与前端 `api/domain/charIndex/views/components` 拆分、Vite 构建；`database/fixtures/legacy-docs.sample.json`（db 给 frontend）。
-10. 夹具修正已落（db 2026-12-28）：`00_seed_base.sql` 固定补 user #31（roles `['annotator','adjudicator']`、`can_export=0`、口令 `test123456`；A/A′/B 无成员行；`c_base.sql` 写 #31 `member_role='ANNOTATOR'`）→ K13/GAP-006 关闭；`documents #1` `text_length_utf16=33`（原答复 27 为笔误，`propositions #1001 [4,12)` slice 不变）；TC-14a 设计示例路径 `documents/500` 仍按夹具映射 `documentId` 调用（K14/GAP-008 待确认）。
+7. 旧接口 410 分批启用（BE-Q2 14 行；P2 写路径批、P3 导出/读路径批、P4 教学）；P3 `/exports` 静态目录移除、`utils/response.js`/`finalVersion.js` 清除。（第 60 码已就绪，旧 annotations 410 批的 `bizCode` 可从 `null` 占位切到 `GONE_USE_VERSIONED_ANNOTATION_API`。）
+8. 审计 10 事件（9 类业务 + `ACCESS_DENIED`）写入点（现仅 3 处旧列）、`audit_logs` 新列路由改造与 db 切表同批；幂等表/只读快照机制（`kernel/audit`/`kernel/snapshot`/`kernel/identity` 已落地，待 service/端点接线）。
+9. `teaching_*`（P4）与前端 `api/domain/charIndex/views/components` 拆分、Vite 构建；`database/fixtures/legacy-docs.sample.json` **已交付**（3 份旧文书回归样例，`documentId` 9001–9003；其 id 与 DB 夹具 `#101..#105`/`#301..#303` 不通用）。
+10. 夹具与字符索引已落（db 2026-12-31 交付并实跑）：`00_seed_base.sql` 固定补 user #31（roles `['annotator','adjudicator']`、`can_export=0`、口令 `test123456`；A/A′/B 无成员行；`c_base.sql` 写 #31 `member_role='ANNOTATOR'`）→ K13/GAP-006 CLOSED；`documents #1` `text_length_utf16=33`（原 27 为笔误）；**R-DB-01 已裁：`propositions #1001` `[4,13)`（`slice(4,13)==='，被告应当支付欠款'`），原 `[4,12)` 废弃**；`documents #2` `text_length_utf16=16`、`propositions #1002 [5,15)`；TC-14a 设计示例路径 `documents/500` 仍按夹具映射 `documentId`（#1）调用（K14/GAP-008 待确认）。
 
 ### 6.2 与 docs 的接口（证据包与手测）
 
@@ -274,16 +279,16 @@ eslint.config.js                # 根级 flat config（tests + server 只读）
 
 - 表列：`编号 | 缺口说明（含受影响 TC/UC/RID 与层级） | 依赖 owner | 发现日期 | 状态 | 关闭日期/依据`。
 - 状态词固定：`OPEN`、`BLOCKED-CREDENTIALS`、`BLOCKED-BACKEND`、`BLOCKED-DB`、`PENDING-CONTRACT`、`CLOSED`；`skip`/`todo`/未运行一律在 GAPS 体现，不写成通过；每阶段结束同步 team-lead 与 owner。
-- 初始种子（P1 T1 建文件时写入）：
-  - `GAP-001 | MySQL 测试实例凭据未提供（TEST_DB_*；≥8.0.16）；阻塞 bootstrap/test:db/test:integration/test:e2e/fixtures 运行 | team-lead/用户 | 2026-12-28 | BLOCKED-CREDENTIALS | 凭据提供并实跑后关闭（记录 SELECT VERSION() 原文）`
-  - `GAP-002 | GONE_USE_VERSIONED_ANNOTATION_API 未入 kernel BIZ_CODE_HTTP（59 码表）与 http.test.js；阻塞旧 annotations 410 批 #5/#6/#11–13 启用与精确断言 | kernel-domain | 2026-12-28 | PENDING-CONTRACT | kernel 补第 60 码并测试通过后关闭`
+- 初始种子（P1 T1 建文件时写入；**2026-12-31 P1 收尾状态见 `tests/GAPS.md`**：GAP-001/002/005/006/007/011/012 **CLOSED**，GAP-003/004/008 PENDING-CONTRACT，新增 GAP-009（integration/e2e 无测试文件）与 GAP-010（共享测试库并发重建）为 OPEN）：
+  - `GAP-001 | MySQL 测试实例凭据未提供（TEST_DB_*；≥8.0.16）；阻塞 bootstrap/test:db/test:integration/test:e2e/fixtures 运行 | team-lead/用户 | 2026-12-28 | CLOSED（2026-12-31） | 凭据到位并实跑（本机 26.7.0 / `STRICT_TRANS_TABLES`）`
+  - `GAP-002 | GONE_USE_VERSIONED_ANNOTATION_API 未入 kernel BIZ_CODE_HTTP（59 码表）与 http.test.js；阻塞旧 annotations 410 批 #5/#6/#11–13 启用与精确断言 | kernel-domain | 2026-12-28 | CLOSED（2026-12-31） | kernel 已补第 60 码（410）并同步 `http.test.js`，`test:unit` 146 pass`
   - `GAP-003 | TC-16 issues[0].action/reason 为 BE-Q3 冻结的服务层扩展字段（非表 6-4b ValidationIssue 基字段）；主判据不依赖，扩展字段断言集中 helpers/assert.js | backend-modules | 2026-12-28 | PENDING-CONTRACT | P3 实跑通过后关闭`
   - `GAP-004 | /health 与旧保留路由 P1–P2 仍旧信封（仅断言 HTTP 200 + code===0）；P3 切统一信封后再补 bizCode/traceId 断言 | backend-modules | 2026-12-28 | PENDING-CONTRACT | P3 切统一信封并实跑后关闭`
-  - `GAP-005 | database/schema_v2.sql 尚未交付时 P1 过渡读 _gen/_ddl_check.sql（并替换库名）；与正式源 27/28 表口径可能偏差 | db-migration | 2026-12-28 | BLOCKED-DB | schema_v2.sql 落地后删除过渡分支并重跑 test:db`
-  - `GAP-006 | 00_seed_base.sql 仅含 #8/#11/#12/#21/#99，缺 user #31（TC-07b/08 需要） | db-migration | 2026-12-28 | CLOSED | 2026-12-28 db 已落：00_seed_base 补 user #31（roles ['annotator','adjudicator']，A/A′/B 无成员行，c_base 写 #31 ANNOTATOR 成员行）；P1 建文件时直接记 CLOSED`
-  - `GAP-007 | frontend/package.json test/check 脚本未交付前（应 P1 T6 交付），CI frontend job 记“未启用” | frontend-dev | 2026-12-28 | PENDING-CONTRACT | T6 交付后关闭`
+  - `GAP-005 | database/schema_v2.sql 尚未交付时 P1 过渡读 _gen/_ddl_check.sql（并替换库名）；与正式源 27/28 表口径可能偏差 | db-migration | 2026-12-28 | CLOSED（2026-12-31） | 正式源与夹具已交付并实跑（27 表 / 55 例 `ALL_PASS`），过渡分支按本 spec 废除`
+  - `GAP-006 | 00_seed_base.sql 仅含 #8/#11/#12/#21/#99，缺 user #31（TC-07b/08 需要） | db-migration | 2026-12-28 | CLOSED | 2026-12-31 实跑确认 00_seed_base 补 user #31（roles ['annotator','adjudicator']，A/A′/B 无成员行，c_base 写 #31 ANNOTATOR 成员行）`
+  - `GAP-007 | frontend/package.json test/check 脚本未交付前（应 P1 T6 交付），CI frontend job 记“未启用” | frontend-dev | 2026-12-28 | CLOSED（2026-12-31） | 脚本已交付并实跑（`test` 81 pass/2 todo、`check` 20 文件 0 失败），CI `frontend` job 已启用`
   - `GAP-008 | TC-14a 设计示例路径 documents/500 与 db 夹具 documents #1 不一致；qa 以夹具映射 documentId 调用 | db-migration/team-lead | 2026-12-28 | PENDING-CONTRACT | 口径确认后关闭（不影响 409 状态守卫断言）`
-  - 其余（`database/fixtures/` 文件名/拆分最终以 db 交付说明为准、P2/P3 接口分批未就绪、读路径 410 在 P3 前保留、TC 专有夹具追加等）按实际发现动态登记。
+  - 其余（`database/fixtures/` 文件名/拆分最终以 db 交付说明为准、P2/P3 接口分批未就绪、读路径 410 在 P3 前保留、TC 专有夹具追加等）按实际发现动态登记（P1 新增 GAP-009/010/011/012，其中 GAP-011/012 于 2026-12-31 关闭）。
 
 ## 7. 风险、假设与已裁决/待确认
 
@@ -300,7 +305,7 @@ eslint.config.js                # 根级 flat config（tests + server 只读）
 | K9 | 已确认（2026-12-28） | TC-UC12-12 ⑤ 双并发同 key 依赖 `lockTaskDocument` 行锁 + 唯一索引 | 并发子例单独运行、带超时、不自动重试；断言“恰一个 `replayed:false`、另一个 `replayed:true`、幂等/唯一集/快照各 1 行” |
 | K10 | 已确认（2026-12-28） | 目标 MySQL 8.0.16+（CHECK/STORED 生成列自 8.0.16 强制生效；实跑记录仅 8.4.9） | bootstrap 启动校验版本并拒绝 MariaDB/<8.0.16；sql_mode 需含 `STRICT_TRANS_TABLES`（缺列 1364）；不写“8.0.16 实测” |
 | K11 | 已确认（2026-12-28） | CI 平台默认 GitHub Actions；本地 npm scripts 为唯一入口 | `.github/workflows/ci.yml` 双 job：`backend-test`（Node 24 + `mysql:8.4` service，Secrets，bootstrap + 各 test + lint + depcruise）与 `frontend`（Node 20；P1–P3 `npm --prefix frontend test` + `run check` 无安装；P4 `npm --prefix frontend ci` + test + check + build）；CI 仅作壳，本地命令等价 |
-| K12 | 已裁决（2026-12-28） | `PropositionAdjudicationResultVO` 14 字段（BE-Q3）取代表 6-4b 未列字段；旧 annotations 410 bizCode 已裁决为第 60 码 `GONE_USE_VERSIONED_ANNOTATION_API`（410），但 kernel 59 码表尚未含（GAP-002）；4 个既有 `GONE_*` 与 14 行清单/批次见 BE-Q2 | TC-UC11-10 按 14 字段 + DB 回查断言；410 按 §2.5-E 分批与精确 `bizCode`；第 60 码补入前 `bizCode:null` 占位 + GAP-002，不 skip/不计通过 |
+| K12 | 已裁决（2026-12-28）；**第 60 码已落（2026-12-31）** | `PropositionAdjudicationResultVO` 14 字段（BE-Q3）取代表 6-4b 未列字段；旧 annotations 410 bizCode 已裁决为第 60 码 `GONE_USE_VERSIONED_ANNOTATION_API`（410），**kernel 已补入 `BIZ_CODE_HTTP` 410 组并同步 `http.test.js`（GAP-002 CLOSED）**；4 个既有 `GONE_*` 与 14 行清单/批次见 BE-Q2 | TC-UC11-10 按 14 字段 + DB 回查断言；410 按 §2.5-E 分批与精确 `bizCode`（第 60 码可直接精确断言，不再占位）；不 skip/不计通过 |
 | K13 | 已确认并关闭（2026-12-28，db 已落） | 夹具缺 user #31（TC-07b/08 需要）：db 已确定 `00_seed_base.sql` 固定补 user #31（roles `['annotator','adjudicator']`、`can_export=0`、口令 `test123456`；A/A′/B 不建成员行，A′ 下为 adjudicator 非成员供 07b；`c_base.sql` 写 #31 `member_role='ANNOTATOR'` 成员行供 08，不写双角色行） | 按 db `docs/specs/db-migration.md §6.3` / `docs/plans/db-migration.md T5` 与 `database/README.md` 落 loader/断言；GAP-006 关闭；TC-07b/08 可按 #31 执行，不得换用户 |
 | K14 | 待确认（2026-12-28 复核新发现） | 设计 TC-14a 示例路径 `POST /tasks/88/documents/500/relation-versions/submit` 与 db 夹具 A 的 `documents #1` 不一致 | qa 以 `tests/db/fixtures.js` 的 documentId（#1）调用；GAP-008 跟踪，待 db/lead 确认（不影响 409 状态守卫断言） |
 
