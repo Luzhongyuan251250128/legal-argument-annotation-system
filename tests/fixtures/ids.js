@@ -82,6 +82,71 @@ const P3 = Object.freeze({
   ROLE_CYCLE_RELATION_KEYS: Object.freeze(['A|p1|p2', 'S|p2|p3', 'S|p3|p1']),
 });
 
+/** P4 教学夹具（database/fixtures/teaching_demo.sql；database/README.md §13.2 / teaching_schema.sql）。 */
+const TEACHING = Object.freeze({
+  CLASS_A_ID: 1,
+  CLASS_A_EXTERNAL_ID: 'EXT-CLASS-2026-A',
+  CLASS_A_NAME: '法学论证标注教学班 A 班',
+  CLASS_A_TERM: '2026-2027-1',
+  CLASS_B_ID: 2,
+  CLASS_B_EXTERNAL_ID: 'EXT-CLASS-2026-B',
+  CLASS_B_NAME: '法学论证标注教学班 B 班',
+  CLASS_B_TERM: '2026-2027-2',
+  CLASS_IDS: Object.freeze([1, 2]),
+  MEMBER_IDS: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]),
+  MEMBER_ROWS: Object.freeze([
+    Object.freeze({ id: 1, classId: 1, userId: 21, memberRole: 'teacher' }),
+    Object.freeze({ id: 2, classId: 1, userId: 1, memberRole: 'teacher' }),
+    Object.freeze({ id: 3, classId: 1, userId: 8, memberRole: 'student' }),
+    Object.freeze({ id: 4, classId: 1, userId: 11, memberRole: 'student' }),
+    Object.freeze({ id: 5, classId: 1, userId: 12, memberRole: 'student' }),
+    Object.freeze({ id: 6, classId: 2, userId: 1, memberRole: 'teacher' }),
+    Object.freeze({ id: 7, classId: 2, userId: 31, memberRole: 'student' }),
+    Object.freeze({ id: 8, classId: 2, userId: 99, memberRole: 'student' }),
+  ]),
+  TEACHER_A: 21, // 仅 class1 教师（teaching_role=teacher）
+  TEACHER_BOTH: 1, // admin #1：class1 与 class2 均为教师
+  STUDENTS_A: Object.freeze([8, 11, 12]),
+  STUDENTS_B: Object.freeze([31, 99]),
+  CLASS_A_STUDENT_COUNT: 3,
+  CLASS_B_STUDENT_COUNT: 2,
+  KNOWLEDGE_POINTS: Object.freeze([
+    Object.freeze({ id: 1, kpCode: 'KP-GF', elementTypeCode: 'GF', difficulty: 'EASY' }),
+    Object.freeze({ id: 2, kpCode: 'KP-GM', elementTypeCode: 'GM', difficulty: 'MEDIUM' }),
+    Object.freeze({ id: 3, kpCode: 'KP-SM', elementTypeCode: 'SM', difficulty: 'MEDIUM' }),
+    Object.freeze({ id: 4, kpCode: 'KP-SF', elementTypeCode: 'SF', difficulty: 'EASY' }),
+    Object.freeze({ id: 5, kpCode: 'KP-GM-L', elementTypeCode: 'GM-L', difficulty: 'HARD' }),
+  ]),
+  KNOWLEDGE_POINT_CODES: Object.freeze(['KP-GF', 'KP-GM', 'KP-SM', 'KP-SF', 'KP-GM-L']),
+  KNOWLEDGE_POINT_ID_BY_CODE: Object.freeze({ 'KP-GF': 1, 'KP-GM': 2, 'KP-SM': 3, 'KP-SF': 4, 'KP-GM-L': 5 }),
+  /** 15 张教学物理表（附录 B 27/28 表之外；统计时排除 `%_legacy`）。 */
+  TABLE_NAMES: Object.freeze([
+    'teaching_classes',
+    'teaching_class_members',
+    'teaching_knowledge_points',
+    'teaching_exercises',
+    'teaching_exercise_items',
+    'teaching_item_knowledge_points',
+    'teaching_publications',
+    'teaching_result_sets',
+    'teaching_propositions',
+    'teaching_relations',
+    'teaching_relation_endpoints',
+    'teaching_layouts',
+    'teaching_comparisons',
+    'teaching_diff_items',
+    'teaching_reviews',
+  ]),
+  TABLE_COUNT: 15,
+  INTERNAL_FK_COUNT: 22,
+  TABLES_WITH_FK_COUNT: 13,
+  TOTAL_TABLES_WITH_TEACHING: 42, // 27 + 15
+  TOTAL_TABLES_WITH_TEACHING_AND_CACHE: 43, // 28 + 15
+  /** 夹具种子：教师确认标准答案 / 学生作答时使用的一级要素类型 id（seed 1=GF、2=GM、3=SM、7=SF）。 */
+  ELEMENT_TYPE: Object.freeze({ GF: 1, GM: 2, SM: 3, SF: 7 }),
+  SECONDARY_ELEMENT_TYPE: Object.freeze({ GM_M: 4, GM_L: 8, GM_I: 9, GM_U: 10, GM_O: 11, SM_C: 12 }),
+});
+
 /** P3 变体名（database/fixtures/c_tc_uc12_<variant>.sql；**自包含终态，不叠加基线**）。 */
 const P3_VARIANTS = Object.freeze({
   FINAL: 'final',
@@ -124,6 +189,8 @@ const FIXTURE_FILES = Object.freeze({
   P3_REVISION: 'c_tc_uc12_revision.sql',
   P3_ROLE_CYCLE: 'c_tc_uc12_role_cycle.sql',
   P3_EMPTY_RELATIONS: 'c_tc_uc12_empty_relations.sql',
+  // P4 教学演示/测试底座（纯数据 INSERT IGNORE；database/README.md §13）
+  TEACHING_DEMO: 'teaching_demo.sql',
 });
 
 /** 基线名（对外统一使用 'A' | 'Aprime' | 'B' | 'C'）。 */
@@ -212,6 +279,7 @@ module.exports = {
   C,
   P3,
   P3_VARIANTS,
+  TEACHING,
   LEGACY_TEXT,
   FIXTURE_FILES,
   BASELINES,

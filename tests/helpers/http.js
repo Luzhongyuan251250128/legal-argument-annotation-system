@@ -345,9 +345,17 @@ function createSupertestClient(app) {
       let handle = agent[method](req.path);
       for (const [key, value] of Object.entries(req.headers || {})) handle = handle.set(key, value);
       if (req.token) handle = handle.set('authorization', `Bearer ${req.token}`);
+      if (req.binary === true) {
+        // 二进制/原文响应（CSV BOM、PDF 字节）：原样收集 Buffer 到 res.body，便于断言字节与头
+        handle = handle.buffer(true).parse((res, cb) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+      }
       if (req.body !== undefined) handle = handle.send(req.body);
       const res = await handle;
-      return { status: res.status, headers: collectHeaders(res.headers), body: res.body };
+      return { status: res.status, headers: collectHeaders(res.headers), body: res.body, text: res.text };
     },
   };
 }

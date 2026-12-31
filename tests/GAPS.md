@@ -18,7 +18,7 @@
 | GAP-007 | `frontend/package.json` 缺 `test`/`check` 脚本时 CI `frontend` job 无法执行 | frontend-dev | 2026-12-28 | CLOSED | 2026-12-31 实跑：`npm --prefix frontend test` 81 pass / 2 todo / 0 fail，`npm --prefix frontend run check` 20 文件 0 失败；**P2 复跑（2026-12-31 收尾）**：`test` **119 pass / 2 todo / 0 fail**（121 项）、`check` **45 文件 0 失败**（前端单测扩容所致，脚本本身未变）；`build` 脚本尚未交付（P4 起 CI 条件启用，届时自动生效，不作为缺口计数） |
 | GAP-008 | TC-UC12-14a 设计示例路径 `POST /tasks/88/documents/500/relation-versions/submit` 与夹具 `documents #1` 不一致；qa 以夹具映射 `documentId=#1` 调用（L3：TC-UC12-14a） | db-migration / team-lead | 2026-12-28 | CLOSED | 口径确认后关闭（不影响 409 状态守卫断言）；断言取值一律来自 `tests/fixtures/ids.js`；P3 收尾（2026-12-31）：按口径以 `tests/db/fixtures.js` 的文档映射 `documentId=#1` 调用（设计示例 `documents/500` 不作断言输入）；`tests/e2e/uc12/TC-UC12-14a.test.js` 实跑通过，不需 docs 回写示例路径 → GAP 关闭 |
 | GAP-009 | `tests/integration/`、`tests/e2e/` 尚无测试文件（L2/L3）；套件脚本以「未启用」非 0 退出、CI 条件步骤标「未启用」，均不计通过（L2/L3：15 个 DocEvent 守卫、9/11 态投影、26 条 TC） | backend-modules / kernel-domain / qa-verify | 2026-12-31 | CLOSED | **P2 收尾（2026-12-31，qa 独立复跑）**：`tests/integration/{workflow,permission,idempotency,audit}.test.js` **38/38 pass**（P2 初跑 31/36，失败 5 项已随 GAP-019/021 关闭而转绿，并新增 E12 ADOPT-only 与 `/guides` 422 两例）；`tests/e2e/uc12/` 7 个 P2 范围 TC 文件 **11/11 pass**（初跑 8/11，失败 3 项随 GAP-022/016③/021 关闭）；`tests/contract/` **38/38 pass**。**仍 OPEN 的理由**：P3 全量 26 条 TC 未落地——UC-12 其余 10 个 TC（02/03/04a/b/c/05a/b/06/09/10a/10b/11/12/13）、`tests/e2e/uc11/TC-UC11-10`、`tests/e2e/uc14/TC-UC14-12/13` 待 `c_tc_uc12_*` 夹具（GAP-014）与 P3 接口；DocEvent E04/E05/E06/E07/E08/E09/E13/E15 未覆盖（GAP-015）；P3 收尾（2026-12-31）：26 条 TC 全部落地且 0 skip——`tests/e2e/uc12/` 23 个 TC 文件（UC-12 全部：01/02/03/04a/04b/04c/05a/05b/06/07a/07b/08/09/10a/10b/11/12/13/14a/14b/15/16/17）、`tests/e2e/uc11/TC-UC11-10.test.js`、`tests/e2e/uc14/TC-UC14-12.test.js`、`TC-UC14-13.test.js`；**P3 最终复核（2026-12-31，GAP-024/025 修复后）**：`test:e2e` **42 pass / 0 fail / 0 skip**（26 个 TC 文件：含 `TC-UC12-13` ⑤ 新增回归）、`test:integration` **44 pass**（workflow 19，含 E06 重锁回归）、`test:contract` **51 pass**、`test:db` 41、`test:unit` 146；DocEvent 15/15 经端点可达（GAP-015 关闭，原 GAP-024 已关闭）→ 本 GAP 关闭 |
-| GAP-010 | 共享测试库 `argument_annotator_v2_test` 被 `tests/db/*`（qa）与 `database/fixtures/run_constraint_tests.py`（db）同时重建，并发会互相 `DROP/CREATE`，出现偶发 `ER_BAD_DB_ERROR 1049` / `Table already exists`（L0/L2/L3 运行环境） | qa-verify / db-migration | 2026-12-31 | OPEN | 缓解：qa 侧 `--test-concurrency=1` + 对 1049/1046 退避重试（`LAAS_BOOTSTRAP_ATTEMPTS`，默认 5）；db 侧整轮最多重跑 3 次；约定同一时刻只允许一方重建该库（db 已回「DB 空闲」后 qa 取干净证据）。根治：串行独占窗口或测试库名分片（若后续并行执行成为常态，需 lead 裁决改库名分片）。**P2 收尾**：本轮 11 条命令全串行执行仍无 1049/重复建表现象，且 `test:integration`/`test:e2e` 现已落文件 → 该风险在 P3 并跑（T9 并发子例 + db 夹具增量）时更突出，仍需 lead 裁决串行窗口/库名分片 |
+| GAP-010 | 共享测试库 `argument_annotator_v2_test` 被 `tests/db/*`（qa）与 `database/fixtures/run_constraint_tests.py`（db）同时重建，并发会互相 `DROP/CREATE`，出现偶发 `ER_BAD_DB_ERROR 1049` / `Table already exists`（L0/L2/L3 运行环境） | qa-verify / db-migration | 2026-12-31 | CLOSED（2027-01-01 收尾结论） | 缓解：qa 侧 `--test-concurrency=1` + 对 1049/1046 退避重试（`LAAS_BOOTSTRAP_ATTEMPTS`，默认 5）；db 侧整轮最多重跑 3 次；约定同一时刻只允许一方重建该库（db 已回「DB 空闲」后 qa 取干净证据）。根治：串行独占窗口或测试库名分片（若后续并行执行成为常态，需 lead 裁决改库名分片）。**P2 收尾**：本轮 11 条命令全串行执行仍无 1049/重复建表现象，且 `test:integration`/`test:e2e` 现已落文件 → 该风险在 P3 并跑（T9 并发子例 + db 夹具增量）时更突出，仍需 lead 裁决串行窗口/库名分片。**P4 收尾（2027-01-01，qa-verify）**：P4 期间测试库由 qa 独占（db 已交付停手），最终 13 条门禁命令严格串行、**0 次** 1049/重复建表；CI 仅单一 `backend-test` job 串行执行（`test:db` 内部 spawn db 脚本，无并行重建方）→ 风险收口为约定「同一时刻仅一方重建」，缓解措施（`--test-concurrency=1` + 1049/1046 退避 `LAAS_BOOTSTRAP_ATTEMPTS`）保留；若后续多方并行重建同一测试库成为常态，再由 lead 裁决库名分片 → **GAP 关闭** |
 | GAP-011 | `docs/specs/qa-verify.md` 与 `docs/plans/qa-verify.md` 仍写 `propositions #1001 [4,12)`、约束清单 51/47 例、目录形式套件脚本等已被裁决/交付覆盖的内容 | docs-acceptance（2026-12-31 起由 team-lead 授权 qa-verify 直接回写自己两份文档） | 2026-12-31 | CLOSED | 2026-12-31 已回写：`docs/specs/qa-verify.md`（文首修订记录、§2.1 依据、§3 L0 行与运行约定、§4 P1 行、§5 脚本与目录、§6.1 第 10 项）与 `docs/plans/qa-verify.md`（文首修订记录、T1/T2/T3/T6、§2 P1 阶段验收与里程碑、§5 交接）均已对齐 R-DB-01 裁决 `[4,13)`、约束 55 例（含 `REF-*`/`JSON-0..JSON-3`）、`legacy-docs.sample.json` 已交付、glob+守卫脚本写法与 P1 实跑数字 |
 | GAP-012 | L1 冻结 12 个文件只到位 9 个：`tests/unit/kernel/{identity,audit,snapshot}.test.js` 未交付（L1：kernel 12 文件验收，T6） | kernel-domain | 2026-12-31 | CLOSED | 2026-12-31 kernel 补齐 3 文件并实跑核验：`npm --prefix tests run test:unit` → 守卫打印「12 个测试文件」，**146 pass / 0 fail / 0 skip**（`tests/unit/domain/*` 7 个 + `tests/unit/kernel/{http,tx,identity,audit,snapshot}` 5 个）；`lint` 0 error、`depcruise` 0 error / 0 warning。L1 12 文件验收在「执行 + 0 skip」口径下通过；B2 第 60 码断言已含在 `http.test.js`（见 GAP-002） |
 | GAP-013 | **backend P2/P3 主体交付（原「B5/app 未导出」已解除）**：2026-12-31 20:00 后后端落地 `server/app.js`（`createApp` + `module.exports = app; module.exports.createApp`、`require.main` 守卫、`traceMiddleware`、`notFoundHandler`/`errorHandler`）、`server/routes/legacy410.js`（410 清单 14 行 + `LEGACY_410_BATCHES` 批次开关）、任务容器/成员/文档/指南/proposition-versions/裁定部分端点、`PUT /admin/users/:id/can-export` 与旧 `audit_logs` 列路由改造。qa 重跑：`test:contract` **36/36 pass**、`test:integration` **31/36 pass**、`test:e2e` **8/11 pass**；剩余 8 项失败分别归 GAP-016③（TC-08）、GAP-019（E01 审计 2 项）、GAP-021（关系裁定提交 500，4 项）、GAP-022（TC-01 data） | backend-modules | 2026-12-31 | CLOSED（2026-12-31，主体落地；残余缺陷另立 GAP） | 以 2026-12-31 **收尾复跑**为准（§3.2）：`test:contract` 38/38、`test:integration` 38/38、`test:e2e` 11/11 全通过（初跑 20:1x 的 8 项失败已在 §3.3 逐条闭环） |
@@ -36,6 +36,9 @@
 | GAP-024 | **E06 `PROPOSITION_FINALIZE_RELOCKED` 经 HTTP 不可达**：`POST …/proposition-adjudication/reopen-personal-finalization`（E05）把文书置 `PROP_ADJ_SUSPENDED` 后，标注人既不能 `PUT …/proposition-versions/current`（`annotation/service/index.js:612` 的 `PROPOSITION_EDITABLE_STATES=['PENDING_ANNOTATION','PROPOSITION_ANNOTATING']` 不含 `PROP_ADJ_SUSPENDED`）也不能 `POST …/proposition-versions/finalize`（`savePropositionDraft`/`finalizePropositionVersion` 均对该状态返回 `409 CONFLICT_STATE_TRANSITION_NOT_ALLOWED`）；且 `finalizePropositionVersion` 只 apply `PROPOSITION_FINALIZED`，`WorkflowPort` 的 `PROPOSITION_FINALIZE_RELOCKED` 分支（`workflowPort.js:340`）**无任何调用点** → 「重开后重新定版」链路走不通（L2：T7 15 DocEvent 覆盖；UC-11/UC-12 重开场景） | backend-modules | 2026-12-31 | CLOSED | 实跑证据（探针，与 `tests/integration/workflow.test.js`「E04/E05」用例同流程）：E05 返回 200 `docStatus:'PROP_ADJ_SUSPENDED'`、`annotation_versions` 旧 FROZEN→SUPERSEDED + 新 DRAFT v2、`adjudications`（PROPOSITION）→`SUSPENDED`；随后 `PUT proposition-versions/current` → `409 CONFLICT_STATE_TRANSITION_NOT_ALLOWED {docState:'PROP_ADJ_SUSPENDED'}`、`POST proposition-versions/finalize` → 同 409。E05 侧已在 L2 断言通过；E06 未以 skip 充通过，待 backend 放开 `PROP_ADJ_SUSPENDED` 可编辑并在全员 FROZEN 后 apply `PROPOSITION_FINALIZE_RELOCKED`；**P3 最终复核关闭（2026-12-31，backend 修复后）**：① `PROPOSITION_EDITABLE_STATES` 增补 `PROP_ADJ_SUSPENDED`（`server/modules/annotation/service/index.js:23-28`），挂起态保存草稿**不触发 E02**、不改挂起态（`:673-676`）；② `finalizePropositionVersion` 在 `docState==='PROP_ADJ_SUSPENDED'` 时 apply **`PROPOSITION_FINALIZE_RELOCKED`**（`:837`），`WorkflowPort` 按全员 FROZEN 决定回 `PENDING_PROPOSITION_ADJUDICATION` 或保持挂起（`workflowPort.js:340-346`）；③ 裁定人续存草稿允许 `SUSPENDED → DRAFT`（`server/modules/adjudication/service/index.js:717-733` + `adjudication/repo/index.js:206-223` `resumeSuspendedDraft`）。qa 新增回归：`tests/integration/workflow.test.js`「E06 重锁」——实测 ④ 挂起态 `PUT proposition-versions/current` → 200（DB 仍 `PROP_ADJ_SUSPENDED`、文书 version 不变、审计增量 0）；⑤ `POST …/finalize`（K-RL1）→ 200 `docStatus:'PENDING_PROPOSITION_ADJUDICATION'`、新版本 FROZEN、文书 version +1、任务投影 `PENDING_PROPOSITION_ADJUDICATION`、审计 `PROPOSITION_FINALIZE/proposition.finalize/SUCCESS` +1；⑥ 同 key 重放 → 200 `replayed:true`（0 审计/版本不变）、新 key → 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED` + 审计 `PROPOSITION_FINALIZE/DENIED`；⑦ 裁定人 PUT 命题草稿 → 200 `DRAFT`（v2→v3）、`docStatus:'PROPOSITION_ADJUDICATING'`、`based_on_version_ids` 刷新为新 FROZEN 版本；⑧ 提交 → 200 14 字段 VO `docStatus/taskStatus:'RELATION_ANNOTATING'`、`unique_proposition_sets` FORM、活动命题集指针切换。`test:integration` **44/44 pass** → GAP 关闭 |
 | GAP-025 | **修订唯一命题集后 ADOPT-only 条目无法解析终态关系**（行为观察，不阻断）：`reviseUniquePropositionSet` 生成的新唯一命题集（`#4`）有新 id，而个人 `relation_endpoints` 仍指向旧集（`#101–#105`）；`commitUniqueRelationSet` 用 `propCodeById`（新集）映射个人端点 → 全部 `null` → 候选被丢弃 → `ADOPT`/`AUTO_PASS` 无 `valueJson.relation` 时终态关系数 0，最终报 `422 VALIDATION_EMPTY_RELATION_NOT_DECLARED`（错误码指示不直观，实为候选解析空） | backend-modules | 2026-12-31 | CLOSED | `tests/e2e/uc12/TC-UC12-13.test.js` ④ 以 `valueJson.relation` 显式重绑（端点用稳定 `propCode p1..p5`）后 200 ADJUDICATED、终态唯一关系集基线 = 新命题集、端点 `baseline_prop_set_id=#4` 复合 FK 满足；表 7-1 未规定 TC-13 ④ 的条目写法，故不构成判据冲突。建议 backend 在修订后以 `propCode` 回退映射候选端点，或对「解析出 0 条关系且未声明空关系」给出更贴切的校验码；**P3 最终复核关闭（2026-12-31，backend 修复后）**：`commitUniqueRelationSet` 改为按「`propCode` 跨修订稳定」回退映射候选端点（`server/modules/annotation/service/index.js:2030-2078` 的 `propCodeForEndpoint`：新集 id 映射不到时用基线集 id → `propCode`）。qa 新增回归：`tests/e2e/uc12/TC-UC12-13.test.js`「⑤ 修订后 ADOPT-only」——基线 B 修订 #102 → 新集 `#4`（`#3` SUPERSEDED、`propCode` 仍 p1..p5、新集命题 id 为新值）→ PUT draft 以 `RESOLVE_RELABEL` 清零 #301/#303 → **不带 `valueJson.relation` 的 `ADOPT`-only 提交** → 200 `relationCount:3`、`docStatus:'ADJUDICATED'`、`docVersion:10`；DB：唯一关系集基线 `#4`、`unique_relations` 3（`r1:S|p1|p2` / `r2:A|p3|r1` / `r3:J|p2|p4|p5`）、`unique_relation_endpoints` **7 行**（`baseline_prop_set_id=4`、`unique_proposition_id` 全部属 `#4` 的唯一命题、嵌套端点 1 行 child 属同结果集）、快照记 `#4`、任务 `ADJUDICATED`、审计 `RELATION_ADJUDICATION/relation.adjudication.submit/SUCCESS` +1。`test:e2e` **42/42 pass** → GAP 关闭（原「错误码指向不直观」的文案建议仍可作为后续优化，不构成缺口） |
 | GAP-026 | **`c_tc_uc12_final.sql` 的幂等 `result_json` 仅 6 字段**（`uniqueRelationSetId/snapshotId/relationCount/docStatus/taskStatus/replayed`），短于 `RelationAdjudicationResultVO` 14 字段；且 `request_hash` 为占位 64 hex | db-migration | 2026-12-31 | CLOSED（按口径处理，不阻断） | `database/reports/p3_grants_fixtures.md` §4 第 6 条已裁决「占位哈希口径保留，qa 以 `applySql` 覆写或以串行 HTTP 前置处理同键重放」；`tests/e2e/uc12/TC-UC12-15.test.js` 以 `applySql` 把 `request_hash` 覆写为本次请求的 `sha256(canonicalStringify({operatorId,taskId,documentId,cmd}))`（公式复述在 `tests/helpers/adjudication.js`，不 require server 模块），重放 200 `replayed:true` 且按夹具提供的 6 字段断言（不对夹具未提供的字段臆造断言）；完整 14 字段 VO 由 TC-UC12-02（HTTP 提交）与 TC-UC12-03 覆盖 |
+| GAP-027 | **`RELATION_NESTING` 差异类型经 HTTP 不可达（死分支）**：`machineDiff` 的 `relationEndpointMultisetKey`（`kind:ref` 排序串）已含 `kind`，故判定 `rel.multisetKey === stdRel.multisetKey && rel.kindKey !== stdRel.kindKey` 恒不可能同时成立；`teaching_diff_items.diff_type` 7 值中经 HTTP 仅可达 6 类（`MISSING`/`EXTRA`/`PROPOSITION_BOUNDARY`/`PROPOSITION_LABEL`/`RELATION_TYPE`/`RELATION_DIRECTION`）（L3：TC-UC17-04；RID-F6-10/BR-77） | backend-modules | 2027-01-01 | CLOSED | 2027-01-01 修复后复核通过：backend 改为「同关系类型 + 端点 `kind` 多重集不同（`kindKey` 差集）+ 至少 1 个 `kind:ref` 共有端点」判定，按共有端点数降序贪心配对（`server/modules/teaching/service/machineDiff.js:97-125` `sharedEndpointCount`、`:330-360` `nestingCandidates`）；`TC-UC17-04/1` 更新为 **7 类 diff 全部可达**（#12 嵌套探针 1 条 `RELATION_NESTING`：`objectKind:RELATION/standardCode:r2/studentCode:r2/knowledgePoint:J/pattern:null`、detail 为端点类型描述；`summary.relation {standard:3,student:3,matched:2,missing:0,extra:0}`；DB 落 1 行两侧对象 id 非空、`knowledge_point_id=NULL`；三作答合并 `DISTINCT diff_type` = 7 类）并实跑通过。原最小证据（保留历史）：`server/modules/teaching/service/machineDiff.js:97-111`（`endpointMultisetKey`/`endpointKindKey`）、`:311-331`（`RELATION_NESTING` 判定）；`tests/e2e/teaching/TC-UC17-04.test.js:54` 实测三份作答（含嵌套探针 #12）合并 `teaching_diff_items` 的 `DISTINCT diff_type` = 6 类、`RELATION_NESTING` 0 行（测试显式断言该集合，不写 7/7 已覆盖）。不阻断教学流程（机器差异仍只列不判/`blocking:false`），待 backend 修比对口径或增列嵌套判定后补测；**不 skip、不改测试迁就实现** |
+| GAP-028 | **`POST /teaching/practices` 缺班级归属必填校验失效**：`body.classId === undefined && body.classId === null` 恒 false → 缺 `classId`/`externalClassId` 时落到 `resolveClass` 返回 **404** `NOT_FOUND_TASK`（`data.resource` 为 `TEACHING_CLASS`），与 §2.2(g)「必填缺失 → 422 `VALIDATION_REQUIRED_FIELD_MISSING`」及实现原意不符（L3：TC-UC16-03/3） | backend-modules | 2027-01-01 | CLOSED | 2027-01-01 修复后复核通过：`service/index.js:940-953` 改为 `hasClassId`/`hasExternalClassId` 二选一必填（缺失/空串均视为未给出）→ `invalidWith` 422 `issues[0]={bizCode:'VALIDATION_REQUIRED_FIELD_MISSING', field:'classId', detail:'缺少必填字段 classId'}`；`TC-UC16-03/3` 按冻结规格断言完整 issue 对象（含 `detail`）并实跑通过（`npm --prefix tests run test:e2e` 88/88）。原失败证据（保留历史）：`server/modules/teaching/service/index.js:942-948`（恒 false 条件）；`npm --prefix tests run test:e2e` → `TC-UC16-03/3` 失败（实际 404 `NOT_FOUND_TASK` vs 期望 422 `VALIDATION_REQUIRED_FIELD_MISSING`、`data.issues[0].field` 为 `classId`；未落库、审计 1 行）。建议：条件改 `(body.classId == null && body.externalClassId == null)` → 422 `{issues:[{bizCode:`VALIDATION_REQUIRED_FIELD_MISSING`, field:`classId`}]}`；测试保留 422 期望，不放宽 |
+| GAP-029 | **学生练习详情 `mySubmissions[].latestReview` 恒 null**：`getPractice` 组装学生 `mySubmissions` 时传 `review=null`，与 §2.2(g)「`TeachingPracticeDetailDTO` 的（学生）`mySubmissions[]` 为 `TeachingSubmissionDTO`（含 `latestReview`）」不符；复评反馈仅在 `GET /teaching/practices/:id/submissions` 可见（L3：TC-UC17-08/3） | backend-modules | 2027-01-01 | CLOSED | 2027-01-01 修复后复核通过：`getPractice` 学生 `mySubmissions` 取该 comparison 最新 review 并经 `toStudentReviewView` 去 `reviewerId`（`service/index.js:1138-1156`）；`TC-UC17-08/3` 断言 `mySubmissions[0].latestReview` 非空、`grade='PARTIAL'`、无 `reviewerId` 并实跑通过（`npm --prefix tests run test:e2e` 88/88）。原失败证据（保留历史）：`server/modules/teaching/service/index.js:1147`（`buildSubmissionDto(resultSet, comparison, contentToDto(content), diffItems, null)`）；`TC-UC17-08/3` 失败（`mySubmissions[0].latestReview` 实际 `null` vs 期望最新复评对象；`TC-UC17-08/2` 已证明 `GET …/submissions` 侧回显正确且学生视图不含 `reviewerId`）。建议：详情按 comparison 取最新 review 并按 `toStudentReviewView` 去 `reviewerId`；测试保留非空期望，不放宽 |
 
 ## 2. 阶段实跑记录（P1，2026-12-31）
 
@@ -238,3 +241,92 @@ E2E 通过明细（41/41，按 TC 编号）：`TC-UC12-01`、`02`×2、`03`×2�
   （表 7-1 示例 `#311`/3 属 `c_tc_uc12_revision.sql` 夹具终态，B 基线无 `#311`），夹具终态已另用例逐条断言；
   `TC-UC12-17/g` 的 `issues[0]` 形状只在命题裁定阶段成立（关系阶段 `RESOLVE_RELABEL` 为合法动作），故该子例
   以「基线 A + 参数化 SQL 置定版态 → PUT 命题草稿 → POST 命题提交」执行。
+
+
+## 5. 阶段实跑记录（P4，2027-01-01，qa-verify；GAP-027/028/029 修复后最终复核）
+
+> 环境：Node `v24.18.0` / npm `12.2.1`；MySQL `26.7.0`（`MySQL Community Server - GPL`，`@@sql_mode` 含 `STRICT_TRANS_TABLES`）；
+> 测试库 `argument_annotator_v2_test`（本轮 qa 独占；db/backend 已停手）；DDL 源 `database/schema_v2.sql` sha256 前 8 位 `5f53fc12`；
+> P4 教学 DDL/夹具：`database/teaching_schema.sql`（15 张 `teaching_*`，与生产表零 FK）+ `database/fixtures/teaching_demo.sql`
+> （纯数据 `INSERT IGNORE`：班级 #1/#2、成员 #1–#8、知识点 #1–#5；加载顺序 bootstrap → teaching_schema → 00_seed_base → demo）；
+> 凭据由本地被忽略的 `tests/.env` 注入（不打印、不提交）。**全部命令严格串行**；每条教学用例独立 `setupTeaching()` 重建
+> （含教学表）→ `cleanup()` 重新 bootstrap 回 27 表；收尾再执行一次 `db:bootstrap` 确认测试库为 bootstrap 态（27/27）。
+> **结论先行（2027-01-01 最终复核，全部串行）：全部门禁绿——`db:bootstrap` exit 0（`tables=27/27`）；`test:unit` 150 pass；
+> `test:db` 48 pass；`test:integration` 44 pass；`test:contract` 53 pass；`test:e2e` **88 tests / 88 pass / 0 fail / 0 skip（exit 0）**；
+> `test:frontend` 6 pass；`lint` 0 errors / 31 warnings（exit 0）；`depcruise` 0 errors / 0 warnings / 1 info（92 modules / 146 deps）；
+> `frontend ci` exit 0；`frontend test` 174 pass / 2 todo / 0 fail；`frontend run check` 59 文件 0 失败；
+> `frontend run build` exit 0（`dist/index.html` 132.28 kB + `dist/assets/index-CYxVQSby.js` 412.70 kB）。**
+
+### 5.0 GAP-027/028/029 修复后复核（backend-modules 修复；qa 只更新测试断言与文档，未改业务代码）
+
+| GAP | 修复摘要（backend-modules） | 测试断言更新（qa；按冻结规格，不放宽） | 复核结果 |
+|---|---|---|---|
+| GAP-027 | `RELATION_NESTING` 改为「同关系类型 + 端点 `kind` 多重集不同 + ≥1 个 `kind:ref` 共有端点 + 共有端点数降序贪心配对」（`machineDiff.js:97-125`、`:330-360`） | `TC-UC17-04/1`：#12 嵌套探针断言产出 1 条 `RELATION_NESTING`（`objectKind:RELATION/standardCode:r2/studentCode:r2/knowledgePoint:J/pattern:null`、detail 端点类型描述、无判定字段）；`summary.proposition {4,5,4,0,1}`、`summary.relation {3,3,2,0,0}`；DB 落 1 行（两侧对象 id 非空、`knowledge_point_id=NULL`）；三作答合并 `DISTINCT diff_type` = **7 类**；`RELATION_NESTING` 行数 `=== 1` | PASS |
+| GAP-028 | `POST /teaching/practices` 必有 `classId` 或 `externalClassId`（缺失/空串视为未给出）→ 422 `VALIDATION_REQUIRED_FIELD_MISSING`（`service/index.js:940-953`） | `TC-UC16-03/3`：`data.issues` 断言完整 `[{bizCode:'VALIDATION_REQUIRED_FIELD_MISSING', field:'classId', detail:'缺少必填字段 classId'}]`（与 `invalidWith` 全量 422 同形） | PASS |
+| GAP-029 | 学生练习详情 `mySubmissions` 取最新复评并经 `toStudentReviewView` 去 `reviewerId`（`service/index.js:1138-1156`） | `TC-UC17-08/3`：`mySubmissions[0].latestReview` 非空、`grade='PARTIAL'`、学生视图不含 `reviewerId` | PASS |
+
+### 5.1 交付（本轮新增/修改，均在本角色授权路径 `tests/**` 与本角色 spec/plan）
+
+- 新增 `tests/db/teaching-fixtures.js`：P4 教学 loader（`readTeachingSchema`/`loadTeachingSchema`/`listTeachingTables`/
+  `countAppendixBTables`/`setupTeaching`/`cleanupTeaching`）；库名 token 替换后整文件执行 db 交付 DDL，夹具为纯数据（复用
+  `fixtures.assertPureDataFixture` 校验）；`cleanupTeaching()` 重新 bootstrap 并断言回到 27 表且 `teaching_*` 0 张。
+- 新增 `tests/db/teaching-ddl.test.js`（**7 项**）：P4-DDL-01（15 教学表 / 总 42 / 附录 B 27 / 表名集合）、
+  P4-DDL-02（零跨表 FK 双向 0 行；内部 FK 22 个 / 13 表）、P4-DDL-03（InnoDB + utf8mb4_unicode_ci；无视图/触发器/过程；
+  STORED 生成列；15 条 `chk_t*`）、P4-DDL-04（`teaching_schema.sql` 幂等 + 无破坏性语句 + 既有数据不变）、
+  P4-DDL-05（可选缓存 + teaching = 43 / 附录 B 28 / 教学 15；恢复 27）、P4-FIX-01（`teaching_demo.sql` 纯数据/固定 id/
+  跨班布局/名册 3+2/知识点映射/下游 0 行）、P4-FIX-02（只写教学表、重复加载幂等不覆盖、AUTO_INCREMENT 推进）。
+- 修改 `tests/fixtures/ids.js`：新增 `TEACHING`（班级 #1/#2、成员 #1–#8 行、教师 21/1、学生 8/11/12 与 31/99、
+  名册 3/2、知识点 #1–#5 与 element_type_code 映射、15 张教学表名、内部 FK 22/13、总表 42/43、`ELEMENT_TYPE`/
+  `SECONDARY_ELEMENT_TYPE` 常量）、`FIXTURE_FILES.TEACHING_DEMO`。
+- 修改 `tests/config/env.js`：新增 `DDL_TEACHING_SOURCE_RELPATH`、`EXPECTED_TEACHING_TABLE_COUNT=15`。
+- 修改 `tests/helpers/case.js`：新增 `setupTeaching(options)`；新增 `tests/helpers/teaching.js`（教学临时副本 `TEXT`/5 段区间、
+  标准答案命题/关系、4 类作答样例、HTTP 流程 helper、生产表快照与隔离表清单）。
+- 修改 `tests/helpers/http.js`：`createSupertestClient` 支持 `binary:true`（`buffer(true)` + 原样 Buffer）并回传 `text`。
+- 新增 `tests/e2e/teaching/`（**15 文件 / 46 项**）：`TC-UC16-03/04/05/06/07`、`TC-UC17-01/02/04/07/08`、
+  `TC-UC18-01/02/03/04`、`teaching-boundary`（旧 `/teaching/practice` 404 + 教学/生产表隔离闭环）。
+- 修改 `tests/contract/legacy-410.test.js`：`#14 GET/POST /teaching/practice` 增补 **404 `NOT_FOUND_TASK`** 精确断言（仍断言非 410）。
+- 修改 `tests/contract/http-probe.test.js`（11 → **13 项**）：P4 静态托管 2 项（`resolveFrontendStaticRoot` 两分支 + 仓库现状；
+  `GET /` 200 `text/html` + `id="app"`）。
+- 新增 `tests/frontend/charIndex.test.mjs`（**6 项**，ESM）：`import '../../frontend/domain/charIndex.js'` + 与
+  `tests/unit/domain/charRange.test.js` 同源共享向量并与 BE `server/domain/proposition.CharRange` 逐项比对；
+  旧文书回归（`legacy-docs.sample.json` 3 份 11 命题 0 切片漂移）。
+- 新增 `tests/acceptance/manual-checklist.md` 与 `evidence-P1.md`～`evidence-P4.md`（DOC-Q5 字段；浏览器手测**未执行**如实标注）。
+- 修改 `tests/README.md`、`docs/specs/qa-verify.md`、`docs/plans/qa-verify.md` 的 P4 最终状态与实跑数字。
+- GAP 修复后断言更新（本轮）：`TC-UC16-03/3`（完整 issue 含 `detail`）、`TC-UC17-04/1`（7 类 diff 含 `RELATION_NESTING`）、
+  `TC-UC17-08/3`（标题/断言说明更新；断言本身通过）。
+
+### 5.2 实跑命令与结果（2027-01-01 最终复核，仓库根，严格串行）
+
+| 命令 | 结果 | 说明 |
+|---|---|---|
+| `npm --prefix tests run db:bootstrap` | **exit 0**，`tables=27/27` | `DDL source: database/schema_v2.sql sha256=5f53fc12…`；种子完好 |
+| `npm --prefix tests run test:unit` | **150 pass / 0 fail / 0 skip**（exit 0） | 12 文件（P4 kernel `granularity` +4） |
+| `npm --prefix tests run test:db` | **48 pass / 0 fail / 0 skip**（exit 0） | P3 41 + P4 7（`teaching-ddl.test.js`） |
+| `npm --prefix tests run test:integration` | **44 pass / 0 fail / 0 skip**（exit 0） | 未回退 |
+| `npm --prefix tests run test:contract` | **53 pass / 0 fail / 0 skip**（exit 0） | static-rules 7 + http-probe 13 + legacy-410 33 |
+| `npm --prefix tests run test:e2e` | **88 tests / 88 pass / 0 fail / 0 skip**（**exit 0**） | P3 26 文件 42 项全 pass；P4 教学 15 文件 46 项全 pass（GAP 修复后） |
+| `npm --prefix tests run test:frontend` | **6 pass / 0 fail / 0 skip**（exit 0） | 1 文件 `frontend/charIndex.test.mjs` |
+| `npm --prefix tests run lint` | **0 errors / 31 warnings**（exit 0） | `tests/` 0 problems；warnings 全为 `server/` 旧路由/工具基线 |
+| `npm --prefix tests run depcruise` | **0 errors / 0 warnings / 1 info**（exit 0） | 92 modules / 146 dependencies；info = `server/domain/types.js` no-orphans |
+| `npm --prefix frontend ci --no-audit --no-fund` | **exit 0** | `added 14 packages`（esbuild postinstall 被 npm allowScripts 拦截，build 正常） |
+| `npm --prefix frontend test` | **174 pass / 2 todo / 0 fail**（exit 0） | 176 项；2 个 `test.todo` 不计通过 |
+| `npm --prefix frontend run check` | **59 文件 / 0 失败**（exit 0） | — |
+| `npm --prefix frontend run build` | **exit 0** | `vite v6.4.6`，60 modules → `dist/index.html` 132.28 kB + `dist/assets/index-CYxVQSby.js` 412.70 kB |
+| （收尾确认）`npm --prefix tests run db:bootstrap` | **exit 0**，`tables=27/27` | 测试库收尾为 bootstrap 态（27 表 + 种子） |
+
+### 5.3 缺口最终状态（GAP-001～029）
+
+- **全部有结论/已关闭**：GAP-001～026 与 GAP-027/028/029 均为 **CLOSED**（逐项依据见 §1 对应行；
+  其中 P4 新增三条见 §5.0 修复后复核）；**GAP-010 CLOSED**（2027-01-01 收尾结论：qa 独占 + 严格串行 0 次 1049 + CI 单 `backend-test` job；缓解措施保留）。
+- 非 GAP 登记项（仍开放、不属缺口）：浏览器真机手测**未执行/待补**（`tests/acceptance/manual-checklist.md`）；
+  `frontend test` 2 个 `test.todo` 不计通过；CI 远端未触发（需 push + Secret `CI_MYSQL_ROOT_PASSWORD`）。
+
+### 5.4 未覆盖 / 待补（最终）
+
+- **浏览器真机手测**：`docs/specs/frontend-dev.md` §6 P1–P4、字符索引 1–4 浏览器侧、图示交互 1–5、四类角色+教学角色
+  —— 全部**未执行（待补）**；`?mock=1` 走查不作验收证据。
+- **`frontend test` 2 个 `test.todo`**（DOM 渲染偏移、P3 只读查阅缺口）：不计通过。
+- **CI 远端未触发**：`.github/workflows/ci.yml` 未改；push 前需配置 Secret `CI_MYSQL_ROOT_PASSWORD`。
+- **运行产物**：`frontend/dist`、`frontend/node_modules`、`tests/.env` 均被忽略未提交；教学导出不写 `server/exports`（由 `TC-UC18-03/2` 断言）。
+- 教学按 §2.2(g) 裁剪口径（不改）：学生一次提交=一道题；`REUSED_RESULT` 仅单题练习；针对性练习来源记 `description`；
+  教学 PDF 用 base14（不含 CJK，中文以 CSV 为准）；`teaching_*` 无提交内容哈希列（幂等以「最近一次作答内容哈希比对」实现）。

@@ -291,6 +291,9 @@ function evaluateMysqlServer(info) {
 /** DDL 唯一真源与可选缓存表（spec §3「DDL 源」）。 */
 const DDL_SOURCE_RELPATH = 'database/schema_v2.sql';
 const DDL_OPTIONAL_CACHE_RELPATH = 'database/schema_v2_optional_cache.sql';
+/** P4 教学物理表 DDL（15 张 teaching_*，附录 B 27/28 表之外；db-migration 交付）。 */
+const DDL_TEACHING_SOURCE_RELPATH = 'database/teaching_schema.sql';
+const EXPECTED_TEACHING_TABLE_COUNT = 15;
 const EXPECTED_TABLE_COUNT = 27;
 const EXPECTED_TABLE_COUNT_WITH_CACHE = 28;
 const DDL_DATABASE_TOKEN = 'argument_annotator_v2';
@@ -314,6 +317,8 @@ module.exports = {
   IDEMPOTENCY_SCOPES_NOTE,
   DDL_SOURCE_RELPATH,
   DDL_OPTIONAL_CACHE_RELPATH,
+  DDL_TEACHING_SOURCE_RELPATH,
+  EXPECTED_TEACHING_TABLE_COUNT,
   EXPECTED_TABLE_COUNT,
   EXPECTED_TABLE_COUNT_WITH_CACHE,
   DDL_DATABASE_TOKEN,

@@ -152,6 +152,54 @@ describe('L4 HTTP 探针：保留路由 P3 统一信封（GAP-004）与 admin 40
   });
 });
 
+
+describe('P4 静态前端托管：frontend/dist 优先、回退 frontend/ 源码目录（T20/T21）', () => {
+  test('resolveFrontendStaticRoot：有 dist/index.html → dist；无 → 回退前端根目录；默认按仓库现状解析', () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const appModule = require('../../server/app.js');
+    const resolve = appModule.resolveFrontendStaticRoot;
+    assert.equal(typeof resolve, 'function', 'server/app.js 应导出 resolveFrontendStaticRoot（P4/T20）');
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'laas-static-'));
+    try {
+      const root = path.join(tmp, 'frontend');
+      fs.mkdirSync(root, { recursive: true });
+      // 无 dist → 回退 frontend 根目录（源码开发模式不变）
+      assert.equal(resolve(root), root, '无 frontend/dist 时应回退前端根目录');
+      // 有 dist 但无 index.html → 仍回退根目录（不托管空 dist）
+      fs.mkdirSync(path.join(root, 'dist'));
+      assert.equal(resolve(root), root, 'dist 无 index.html 时应回退前端根目录');
+      // dist/index.html 存在 → 优先托管 dist（Vite 产物）
+      fs.writeFileSync(path.join(root, 'dist', 'index.html'), '<!doctype html><div id="app"></div>');
+      assert.equal(resolve(root), path.join(root, 'dist'), 'frontend/dist/index.html 存在时应优先托管 dist');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 仓库实际 frontend 目录：按 dist/index.html 是否存在决定（backend-test CI 未构建时回退源码目录）
+    const fs2 = require('node:fs');
+    const path2 = require('node:path');
+    const realFrontend = path2.join(env.REPO_ROOT, 'frontend');
+    const hasDistIndex = fs2.existsSync(path2.join(realFrontend, 'dist', 'index.html'));
+    assert.equal(
+      resolve(),
+      hasDistIndex ? path2.join(realFrontend, 'dist') : realFrontend,
+      `默认静态根应与 frontend/dist/index.html 是否存在一致（当前 exists=${hasDistIndex}）`,
+    );
+  });
+
+  test('GET / 返回前端 index.html（200 + text/html + Vue 挂载点 id="app"）', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/' });
+    assert.equal(res.status, 200, `GET / 应 200，实际 ${res.status}`);
+    assert.match(String(res.headers['content-type']), /text\/html/i, 'GET / 的 Content-Type 应为 text/html');
+    const html = typeof res.text === 'string' ? res.text : typeof res.body === 'string' ? res.body : '';
+    assert.ok(/<html/i.test(html), 'GET / 应返回 index.html（含 <html>）');
+    assert.ok(/id="app"/.test(html), 'index.html 应含 Vue 挂载点 id="app"');
+  });
+});
+
 function resDataOrFail(res, label) {
   if (res.status !== 200) {
     assert.fail(`${label} 期望 200，实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 300)}`);

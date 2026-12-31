@@ -13,6 +13,7 @@
 | 测试库 | `TEST_DB_NAME`，默认 `argument_annotator_v2_test`；**必须 `_test` 结尾**，且 ≠ `argument_annotator` / `argument_annotator_v2` / 开发者 `DB_NAME` | 已强校验（`config/env.js`） |
 | DDL 源 | 唯一 `database/schema_v2.sql`（token `argument_annotator_v2` → 测试库名）；默认 27 表；P4 可选缓存 `database/schema_v2_optional_cache.sql` → 28 表 | 已交付 |
 | 夹具 | `database/fixtures/{00_seed_base.sql, a.sql, a_prime.sql, b.sql, c_base.sql}` + `run_constraint_tests.py`（55 例）+ `legacy-docs.sample.json`；**P3** 自包含变体 `c_tc_uc12_{final,revision,role_cycle,empty_relations}.sql` | 已交付（**P3 变体按「`00_seed_base.sql` + 单个变体、不叠加基线」加载**，见 `database/README.md` §11.2） |
+| 教学 DDL / 夹具（P4） | `database/teaching_schema.sql`（15 张 `teaching_*`，附录 B 27/28 表之外；与生产表零 FK 交叉；`CREATE TABLE IF NOT EXISTS` 幂等）+ `database/fixtures/teaching_demo.sql`（纯数据 `INSERT IGNORE`：班级 #1/#2、成员 #1–#8 跨班布局、知识点 #1–#5） | 已交付并实跑；**加载顺序**：bootstrap（`schema_v2.sql` 27 表+种子）→ `teaching_schema.sql`（库名 token 替换 → +15 = 42 表）→ `00_seed_base.sql` → `teaching_demo.sql`；清理回 27 表（`tests/db/teaching-fixtures.js#cleanupTeaching()`） |
 
 ### 环境变量（凭据只走环境变量或本地被忽略的 `tests/.env`，仓库内不提交）
 
@@ -39,8 +40,8 @@ npm --prefix tests run test:unit        # L1 纯函数（零依赖、不连库�
 npm --prefix tests run test:db          # L0 DDL 门禁 + 约束边界门禁（spawn db 脚本）+ 基线/变体夹具 loader（串行；需要 MySQL）
 npm --prefix tests run test:integration # L2（DocEvent 守卫 / 投影 / 权限 / 幂等 / 审计）
 npm --prefix tests run test:contract    # L4 静态规则自检（ESLint/depcruise）+ 旧接口 410 分批 + /health 与保留路由信封
-npm --prefix tests run test:e2e         # L3 26 条 TC（UC-12 23 条 + UC-11-10 + UC-14-12/13）
-npm --prefix tests run test:frontend    # L5（P4）
+npm --prefix tests run test:e2e         # L3 26 条 P3 TC（UC-12 23 + UC-11-10 + UC-14-12/13）+ P4 教学（UC-16～18，15 文件）
+npm --prefix tests run test:frontend    # L5（P4）：`tests/frontend/charIndex.test.mjs`（ESM，FE↔BE 共享向量 + 旧文书回归）
 npm --prefix tests run test             # unit → db → integration → contract → e2e 链（缺套件会以「未启用」非 0 退出，不会假绿）
 
 npm --prefix tests run lint            # eslint（tests/ 0 error；server 旧代码为 warning 基线）
@@ -70,6 +71,7 @@ npm --prefix tests run depcruise       # dependency-cruiser（P2 起对 modules/
   `frontend test` 148 pass / 2 todo、`frontend run check` 55 文件 0 失败。P3 仍开放：GAP-010（并发测试库风险）、
   GAP-016②/GAP-018（仅文档文案待 docs 回写）；GAP-024（E06）/GAP-025（修订后 ADOPT-only）已随 backend 修复关闭——
   逐条证据见 `tests/GAPS.md` §4。
+- **P4 实跑现状（2027-01-01 最终复核（GAP-027/028/029 修复后），全部串行；全部门禁绿）**：`db:bootstrap` exit 0（`tables=27/27`）；`test:unit` **150 pass**；`test:db` **48 pass**（P3 41 + P4 7：15 张 teaching 表/零跨表 FK/幂等/`teaching_demo.sql` 纯数据与固定 id/可选缓存 28+15=43）；`test:integration` **44 pass**；`test:contract` **53 pass**（static-rules 7 + http-probe 13（含 P4 静态托管 dist 优先/回退）+ legacy-410 33（#14 增补 404））；`test:e2e` **88 tests / 88 pass / 0 fail / 0 skip（exit 0）**（P3 26 文件 42 项 + P4 教学 15 文件 46 项全 pass）；`test:frontend` **6 pass**；`lint` 0 errors / **31** warnings（`tests/` 0 problems）；`depcruise` 0 errors / 0 warnings / 1 info（92 modules / 146 deps）；`npm --prefix frontend ci` exit 0；`test` **174 pass / 2 todo / 0 fail**；`run check` **59 文件 0 失败**；`run build` exit 0（`frontend/dist/index.html` + `assets/index-CYxVQSby.js`）；收尾 `db:bootstrap` 确认测试库为 bootstrap 态（27/27）。GAP-027（`RELATION_NESTING` 可达，7 类 diff）、GAP-028（缺 classId → 422）、GAP-029（详情 `latestReview` 回显）已 **CLOSED**；GAP-001～029 全部有结论/关闭。**未执行（不计通过）**：浏览器真机手测（`docs/specs/frontend-dev.md` §6 P1–P4，见 `tests/acceptance/manual-checklist.md`）；`frontend test` 2 个 `test.todo`；CI 远端未触发（需 Secret `CI_MYSQL_ROOT_PASSWORD`）。逐条证据见 `tests/GAPS.md` §5 与 `tests/acceptance/evidence-P4.md`。
 - **P3 变体夹具（自包含）**：`tests/db/fixtures.js#setupVariant(variant)` 或 `setup('C', { variant })` 只加载
   `00_seed_base.sql` + 单个 `c_tc_uc12_<variant>.sql`（**不叠加 A/A′/B/C 基线**；未知变体名抛 `ConfigError`）。
   用例内 `h.setupVariant('final')` 即可（`tests/helpers/case.js`）。
@@ -108,6 +110,12 @@ tests/
 ├─ e2e/uc12/              L3：UC-12 全部 23 个 TC 文件（01/02/03/04a/04b/04c/05a/05b/06/07a/07b/08/09/10a/10b/11/12/13/14a/14b/15/16/17）
 ├─ e2e/uc11/              L3：`TC-UC11-10.test.js`（命题裁定 14 字段 VO + 映射/指针/幂等/审计）
 ├─ e2e/uc14/              L3：`TC-UC14-12.test.js`（导出/重复导出/受控下载/权限/审计）、`TC-UC14-13.test.js`（导出未就绪 + 结果查阅未就绪）
+├─ db/teaching-fixtures.js  P4 教学 loader：teaching_schema.sql（token 替换）+ 00_seed_base + 可选生产夹具 + teaching_demo；listTeachingTables/countAppendixBTables；cleanupTeaching 回 27 表
+├─ db/teaching-ddl.test.js  P4 L0：15 张 teaching 表/总 42/附录 B 27、零跨表 FK（内部 22 FK/13 表）、幂等、可选缓存 28+15=43、teaching_demo 纯数据/固定 id/跨班布局
+├─ helpers/teaching.js     P4 教学 E2E 共用：临时副本 TEXT/5 段 UTF-16 区间、标准答案与 4 类学生作答样例、HTTP 流程 helper、生产表快照与隔离清单
+├─ e2e/teaching/           P4 L3：TC-UC16-03/04/05/06/07、TC-UC17-01/02/04/07/08、TC-UC18-01/02/03/04、teaching-boundary（旧 /teaching/practice 404 + 教学/生产表隔离）
+├─ frontend/charIndex.test.mjs  P4 L5（ESM）：import ../../frontend/domain/charIndex.js；与 tests/unit/domain/charRange.test.js 同源共享向量并与 BE CharRange 逐项比对 + legacy-docs.sample.json 旧文书回归
+├─ acceptance/             P4 T12：manual-checklist.md（§6 逐项，浏览器手测标未执行）+ evidence-P1.md～evidence-P4.md（DOC-Q5 字段）
 └─ GAPS.md                缺口清单与阶段实跑记录（qa 唯一维护，列与状态词见 docs/specs/qa-verify.md §6.3）
 ```
 
@@ -134,8 +142,8 @@ tests/
 
 | 工具 | 覆盖 | P1 口径 | P2 起 |
 |---|---|---|---|
-| ESLint（根 `eslint.config.js`） | `tests/**`、`server/**` | `tests/` **0 error**；`server` 新目录（api/domain/kernel）**error**，旧 `routes/utils` **warning 基线**（只报告） | P2 起：旧代码随迁移收敛，全部 error；**P3 实测 0 errors / 33 warnings**（warnings 全为 `server/` 旧路由基线） |
-| dependency-cruiser（根 `.dependency-cruiser.cjs`） | `server` | 全部规则 `warn/info`（只报告；当前 0 违规） | 模块/kernel/domain 规则转 `error`；0 violation 才过门禁（**P3 实测 0 errors / 0 warnings / 1 info**，91 modules / 143 deps） |
+| ESLint（根 `eslint.config.js`） | `tests/**`、`server/**` | `tests/` **0 error**；`server` 新目录（api/domain/kernel）**error**，旧 `routes/utils` **warning 基线**（只报告） | P2 起：旧代码随迁移收敛，全部 error；**P3 实测 0 errors / 33 warnings**；**P4 实测 0 errors / 31 warnings**（warnings 全为 `server/` 旧路由/工具基线，`tests/` 0 problems） |
+| dependency-cruiser（根 `.dependency-cruiser.cjs`） | `server` | 全部规则 `warn/info`（只报告；当前 0 违规） | 模块/kernel/domain 规则转 `error`；0 violation 才过门禁（**P3 实测 0 errors / 0 warnings / 1 info**，91 modules / 143 deps；**P4 实测 0 errors / 0 warnings / 1 info**，92 modules / 146 deps） |
 | 规则自检（`tests/contract/static-rules.test.js`） | ESLint + depcruise | 用「虚拟路径 `--stdin`」与「临时违规依赖树」证明规则**能检出**：api 层 SQL、api/domain 依赖 `mysql2`、非 WorkflowPort 写 `tasks.status`、跨模块直连对方 repo、export→adjudication 越层 | 同（自检必须持续通过） |
 
 > ESLint 各块 scope 互不重叠（flat config 后者覆盖同名规则）：api 层 error → domain/kernel error → 非 WorkflowPort 状态列 warn → 旧代码 warn → 配置文件自身。
@@ -155,3 +163,8 @@ tests/
 - 本机实跑证据（命令原文、MySQL 版本原文、DDL 源与 sha256、pass/fail/skip 计数）由 qa 在阶段汇报中按 `docs/specs/qa-verify.md` §6.2 格式提供（不写“未实跑即通过”）。
 - 失败最小证据格式：`TC编号 | 命令 | HTTP 实际 vs 预期（status/code/bizCode/data）| DB 断言（SQL、期望/实际）| file:line | owner | 建议口径`，同时登记 `tests/GAPS.md`。
 - `skip` / `todo` / 0 文件 / 未运行 **一律不计通过**；mock 走查（`?mock=1`）不作验收证据。
+- 阶段证据包按 DOC-Q5 字段归档于 `tests/acceptance/evidence-P{1..4}.md`；手测检查表在 `tests/acceptance/manual-checklist.md`
+  （步骤唯一来源 `docs/specs/frontend-dev.md` §6；浏览器真机手测本轮**未执行**，如实标注）。
+- P4 新增测试约定：教学用例一律 `await h.setupTeaching()`（bootstrap + 教学 DDL + 00_seed_base + teaching_demo）→ `finally { await h.cleanup() }`；
+  REUSED_RESULT 用例传 `{ productionFixtures: ['c_tc_uc12_final.sql'] }` 并以 `applySql` 按 BR-75 回填 `unique_propositions.text` 为文书原文切片；
+  导出（CSV/PDF）用 `h.request({ ..., binary: true })` 取原样 Buffer（BOM/`%PDF-` 断言）。

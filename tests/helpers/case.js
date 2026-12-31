@@ -24,6 +24,7 @@ const dbHelper = require('./db');
 const http = require('./http');
 const A = require('./assert');
 const fixtures = require('../db/fixtures');
+const teachingFixtures = require('../db/teaching-fixtures');
 const ids = require('../fixtures/ids');
 
 function createCaseHarness() {
@@ -64,6 +65,20 @@ function createCaseHarness() {
   /** 加载自包含 P3 变体夹具（`00_seed_base.sql` + `c_tc_uc12_<variant>.sql`，不叠加基线）。 */
   async function setupVariant(variant, options) {
     return setup('C', { ...(options || {}), variant });
+  }
+
+  /**
+   * P4 教学用例底座：bootstrap（27 表）→ teaching_schema（+15 teaching_*）→ 00_seed_base.sql
+   * → [productionFixtures] → teaching_demo.sql（班级 #1/#2、成员 #1–#8、知识点 #1–#5）。
+   * 每条用例独立重建；`cleanup()` 重新 bootstrap 回到 schema + seed only（27 表，无 teaching_*）。
+   */
+  async function setupTeaching(options) {
+    await closeCurrentPool();
+    ctx = await teachingFixtures.setupTeaching(options);
+    currentPool = dbHelper.createPool();
+    resettable.use(currentPool);
+    await loadFreshApp();
+    return ctx;
   }
 
   /** 用例收尾：关池（含 server/db 单例池）→ 测试库回到 schema + seed only。 */
@@ -167,6 +182,7 @@ function createCaseHarness() {
     start,
     setup,
     setupVariant,
+    setupTeaching,
     cleanup,
     stop,
     pool,
@@ -183,6 +199,7 @@ function createCaseHarness() {
     ids,
     env,
     fixtures,
+    teachingFixtures,
     A,
     get ctx() {
       return ctx;

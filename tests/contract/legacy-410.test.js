@@ -344,7 +344,7 @@ describe('L4 旧接口 410：P3 导出/读路径批（#10–#13，启用后逐�
     });
   }
 
-  test('P4 教学批 #14 GET/POST /teaching/practice 在六批下仍不 410（P4 才下线）', async () => {
+  test('P4 教学批 #14 GET/POST /teaching/practice 在六批下仍不 410（P4 已下线为 404 NOT_FOUND_TASK）', async () => {
     for (const probe of [
       { method: 'GET', path: '/teaching/practice' },
       { method: 'POST', path: '/teaching/practice', body: {} },
@@ -353,8 +353,10 @@ describe('L4 旧接口 410：P3 导出/读路径批（#10–#13，启用后逐�
       assert.notEqual(
         res.status,
         410,
-        `P4 教学批不得提前 410（实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 200)}）`,
+        `P4 教学批不得返回 410（lead P4 裁决：下线为 404；实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 200)}）`,
       );
+      // P4 已完成下线（旧 routes/teaching.js 删除）→ kernel notFoundHandler 404 NOT_FOUND_TASK
+      A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
     }
   });
 });
@@ -377,13 +379,14 @@ describe('L4 旧接口 410：P3 批未启用时不提前 410（未启用 → ker
     });
   }
 
-  test('#14 GET/POST /teaching/practice（仅 P2 四批）→ 不 410', async () => {
+  test('#14 GET/POST /teaching/practice（仅 P2 四批）→ 404 NOT_FOUND_TASK，不是 410', async () => {
     for (const probe of [
       { method: 'GET', path: '/teaching/practice' },
       { method: 'POST', path: '/teaching/practice', body: {} },
     ]) {
       const res = await server.client.request({ ...probe, token: adminToken });
       assert.notEqual(res.status, 410, `P4 批不得提前 410（实际 ${res.status}）`);
+      A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
     }
   });
 });
