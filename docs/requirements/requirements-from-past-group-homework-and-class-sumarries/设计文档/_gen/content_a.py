@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """设计文档正文第 1–4 章"""
 from docx.shared import Cm
+from doc_helpers import DOC_VERSION
 
 
 def build(d, FIG):
@@ -9,11 +10,12 @@ def build(d, FIG):
         "体系结构设计（P2）与详细设计（P3）",
         [
             "第 56 组",
+            "卢忠源，陈浩申，李鑫科，于恒",
             "2026 年 12 月 20 日",
             "核心业务流程：UC-12 裁定关系标注",
         ],
         [
-            ("文档版本", "v1.0（完整版）"),
+            ("文档版本", "%s（完整版）" % DOC_VERSION),
             ("课程与项目", "《软件工程与计算Ⅱ》大作业 · 法律论证标注与教学支持系统（LAAS）"),
             ("需求基线", "《完整用例文档》v1.0（UC-01…UC-18，BR-01…BR-87）；《软件需求规格说明书》v1.1 评审修订（100 条 RID）"),
             ("架构基线", "现有仓库 legal-argument-annotation-system（commit 5550cc8；Node 18 + Express 4 + MySQL + Vue 3 单文件前端）"),

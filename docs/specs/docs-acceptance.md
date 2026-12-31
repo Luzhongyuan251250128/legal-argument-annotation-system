@@ -1,13 +1,17 @@
 # docs-acceptance 工作 spec（文档与验收口径）
 
+> 修订记录（2026-12-31，第 5 版）：P1 续作——**T6 已完成**（依据 db-migration P1 交付说明与 `database/README.md`/`reports/reconciliation.md`）：重写 `docs/setup.md`（目标库 `argument_annotator_v2` + `schema_v2.sql` 默认 27 表/可选缓存 28 表 + 迁移/夹具/测试库/预检备份对账命令 + 种子 `admin`/初始口令 `123456`/`can_export=0`/指南 v1.2 + 登录口径“初始账号密码登录、首次登录改密” + `DB_NAME=argument_annotator_v2`/`DB_USER=laas_app`（授权脚本属 P3 未落盘）+ P1/P2 切库时序 + 旧 `schema.sql`/`reset.sql` 标历史 + 受控下载取代 `/exports/<文件名>`）；更新 `README.md` 文档索引（SRS v1.1/用例 v1.0/设计 v1.1、`decided-baseline.md`、`database/README.md`、`reports/reconciliation.md`，旧需求基线标“历史参考”）、快速启动、目录结构；`docs/requirements/requirements-by-phase.md` 加文首历史行；G-07 回写 `<需求>/_src` 三处（`01` 2.4 约束 1、`02` I-DB-01、`04` 3.4 技术栈行 → Vue 3 + Node.js 18 + Express 4（mysql2 连接池）+ MySQL 8.0.16+，SRS 内 Spring Boot/JDBC 零残留）。**T5 已完成**（见第 4 版记录）。
+>
+> 修订记录（2026-12-31，第 4 版）：P1 执行记录——**T5 文档版本治理已完成**：三套构建脚本版本号改为单一常量（SRS `需求/_build/make_srs.py` `VERSION=v1.2`/`DOC_NO=SRS-LAAS-56-v1.2`、用例 `用例/_build/make_docx.py` `VERSION=v1.1`、设计 `设计文档/_gen/doc_helpers.py` `DOC_VERSION=v1.1` 并由 `build_design.py`/`content_a.py` 引用），默认输出名/封面/编号/页眉与文件名一致；新增 `<设计>/_gen/export_pdf.py`（Word COM 更新目录域后导出 PDF），设计 docx/pdf 已按 v1.1 重建（PDF 62 页；抽查表 6-8、附录 B 首表 `CREATE TABLE users`（28 表）、附录 C 23 行与 `D` 一致）；`_gen/content_a.py` 封面恢复成员行（与原提交件一致，脚本外手工改动归位到设计源）；旧 `..._第56组_v1.0.pdf` 保留为历史件。**T6 暂停**：`database/` 尚无 P1 最终交付说明（缺 `database/README.md`、`reports/reconciliation.md`、`migrations/`、`grants/`），按 DOC-Q3 不按草案路径预写。**P0.5（T1～T4）未在本轮执行**（`docs/trace/` 尚不存在）。同步更新 §2.1、§2.2。
+>
 > 修订记录（2026-12-28，第 3 版）：按用户追加两项决策（2026-12-28）更新——① **允许回写设计正文**：撤掉“不改设计正文 / 仅登记待回写偏离 / 是否回写设计正文另行裁决”的限制，`GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码）可写入设计表 6-8、附录 C 回写状态与相关偏离条目，设计源（`_gen/content_a.py`/`content_b.py` 等）与重建设计 docx/pdf 按既有脚本执行，不再另行裁决；② **预先授权**：T5 及之后所有基线文档与构建脚本修改（`_src/*`、`<用例>/*`、`<基线>` 下设计/需求/用例源与三套构建脚本、`docs/setup.md`、`README.md`、旧 `requirements-by-phase.md` 历史标注）已由用户预先授权，不再逐项申请；同步修订 §1/§2.1/§2.2/§4/§6/§7 中相关表述。
 >
 > 修订记录（2026-12-28，第 2 版）：按已裁决口径（U-01～U-12、BL-1～BL-5、Q-A1～Q-A7，2026-12-28）与跨智能体答复（backend BE-Q1/Q2/Q6、kernel KD-Q1～Q5、db DB-Q1～Q5、frontend FE-Q5、qa QA-Q5、docs DOC-Q1～Q6）更新并复核——Q-A1～Q-A7 改“已裁决”、BL-1～BL-5 改“已确认/已授权”；补 DOC-Q1 回写流程与归属、DOC-Q3 P1 依赖与 P1/P2 切库时序、BE-Q6/KD-Q5 新增与偏离项登记、BE-Q2 的 410 分批、U-10/KD-Q5 D-07 下载与账号级权限、DOC-Q6 `decided-baseline.md` 维护规则；订正“审计 9 类事件”表述为“9 类事件 + ACCESS_DENIED（10 个 `event_type`）”；同步交付路径与验收标准。
 >
 > 修订记录（2026-12-28，第 1 版）：复核修订——澄清表 1-2 与附录 C 的 C 编号引用；订正 G-06 说明出处、G-07/G-08/G-09/G-04 归属与 P0.5/P1 任务归属；修正 6.9、_src 文件名、课堂要求条目等引用；补齐交付物与计划对齐。
 
-> 角色：项目级智能体 `docs-acceptance`；约束来源：`.codebuddy/agents/docs-acceptance.md`；日期：2026-12-28（第 3 版）。
-> 本轮（第 3 版）范围：按用户追加两项决策（2026-12-28）更新 `docs/specs/docs-acceptance.md`、`docs/plans/docs-acceptance.md`、`docs/decisions/decided-baseline.md`（第 2 版已新建）；不写实现/DDL/测试，不改其他文件，不执行 git。
+> 角色：项目级智能体 `docs-acceptance`；约束来源：`.codebuddy/agents/docs-acceptance.md`；日期：2026-12-31（第 5 版）。
+> 本轮（第 5 版）范围：完成 P1 的 T6（`docs/setup.md`、`README.md`、`docs/requirements/requirements-by-phase.md` 历史行、`<需求>/_src` G-07 三处）；改动只在这些文件与 `docs/specs`、`docs/plans`、`docs/decisions/decided-baseline.md`；只读 `database/`，不改 `database/`、`server/`、`frontend/`、`tests/`；不执行 git。
 > 已裁决口径速查：`docs/decisions/decided-baseline.md`（本角色唯一维护的“最终值与索引”入口）；问答过程与依据见 `docs/decisions/answers/*.md`（只读引用，不复制全文）。
 > 路径缩写：`<基线>` = `docs/requirements/requirements-from-past-group-homework-and-class-sumarries`；`<设计>` = `<基线>/设计文档`；`<用例>` = `<基线>/用例`；`<需求>` = `<基线>/需求`；`D` = `<设计>/_debate/final_doc_text.txt`。
 
@@ -46,20 +50,20 @@
 
 | 材料 | 位置与规模 | 用途 |
 |---|---|---|
-| 设计文档 v1.1 | `<设计>/法律论证标注与教学支持系统_设计文档_第56组_v1.1.docx`（00:52）；PDF `..._v1.0.pdf`（62 页，00:44；T5 统一 v1.1 后重建）；可检索全文 `<设计>/_debate/final_doc_text.txt`（1000 行，00:46） | 唯一技术口径与“设计已登记”清单：§1.4 表 1-2（C-01～C-09）、§2.2 现状差距、§3 模块与依赖 DAG、§4 ADR-01～08、§5 状态机/规则归属（表 5-1 任务 9 态/文书 11 态、表 5-2 DocEvent 15 个）、§6 接口/DDL、§7 验证与红线、§8.1 表 8-1 P1–P4、§8.3 表 8-3 遗留事项、附录 B 28 表（默认 27 + 可选缓存 1）、附录 C 表 C-1（C-01～C-23）；表 1-2 与附录 C 均用 C-xx 但编号不同，本文引用分别注明“表 1-2 C-xx”与“附 C-xx”。**设计正文允许回写**（2026-12-28 第 3 版已授权：表 6-8 第 60 码、附录 C 回写状态与偏离条目经设计源与既有脚本重建设计 docx/pdf）；与设计表述不同的已裁决口径登记在 `appendix-c-mapping.md`“设计偏离/补充登记（待回写项）”节（可回写设计正文），并按分期回写 |
+| 设计文档 v1.1 | `<设计>/法律论证标注与教学支持系统_设计文档_第56组_v1.1.docx`（T5 由 `_gen/build_design.py` 重建，封面/页眉 v1.1）；PDF `..._第56组_v1.1.pdf`（62 页，T5 由 `_gen/export_pdf.py` 经 Word 更新目录域后导出；旧 `..._v1.0.pdf` 保留为历史件、不改不删）；可检索全文 `<设计>/_debate/final_doc_text.txt`（1000 行，00:46） | 唯一技术口径与“设计已登记”清单：§1.4 表 1-2（C-01～C-09）、§2.2 现状差距、§3 模块与依赖 DAG、§4 ADR-01～08、§5 状态机/规则归属（表 5-1 任务 9 态/文书 11 态、表 5-2 DocEvent 15 个）、§6 接口/DDL、§7 验证与红线、§8.1 表 8-1 P1–P4、§8.3 表 8-3 遗留事项、附录 B 28 表（默认 27 + 可选缓存 1）、附录 C 表 C-1（C-01～C-23）；表 1-2 与附录 C 均用 C-xx 但编号不同，本文引用分别注明“表 1-2 C-xx”与“附 C-xx”。**设计正文允许回写**（2026-12-28 第 3 版已授权：表 6-8 第 60 码、附录 C 回写状态与偏离条目经设计源与既有脚本重建设计 docx/pdf）；与设计表述不同的已裁决口径登记在 `appendix-c-mapping.md`“设计偏离/补充登记（待回写项）”节（可回写设计正文），并按分期回写 |
 | 已裁决口径与术语速查 | `docs/decisions/decided-baseline.md`（新建，本角色维护）；依据问答 `docs/decisions/answers/*.md`（6 份，只读） | 所有“最终值”的唯一入口：U-01～U-12、BL-1～BL-5、Q-A1～Q-A7、跨 agent 口径（BE-Q1/Q2/Q6、KD-Q5 D-01～D-15、DB-Q1～Q5、FE-Q5、QA-Q5、DOC-Q1～Q6） |
 | 用例 v1.0（现行提交件，回写目标 = 用例 v1.1） | `<用例>/00`～`07`；18 个 UC 编号（16 主 + UC-03.1、UC-10；UC-04 废弃不复用）、BR-01～BR-87（BR-85/86 保留空号） | 用例模板与状态词（00 §三/§四）、硬口径（00 §六）、编号规则（00 §五）、冲突与默认口径（05：Q-01～Q-06、D-01～D-10）、追溯矩阵（06）、边界与权限矩阵（07 §2.2/§2.7） |
 | SRS v1.1 评审修订（唯一基线，回写目标 = SRS v1.2） | `<需求>/_src/01`～`05`（775 行，Markdown 真源）；docx `..._v1.1_评审修订.docx`（Q-A4 指定的唯一基线）；`_build/make_srs.py` 与 `{{RID_MATRIX}}` 自动汇总；`..._v1.0.docx`、`第五十六组_..._v1.0.docx` 归档不改 | 100 条 RID（F1 12、F2 17、F3 17、F4 14、F5 12、F6 20、G 8）；`00_SRS决策记录.md` D1–D12；附录 A 追溯、C.1–C.4（Q-01～Q-06、D-01～D-15、范围外 7 条、TBD-01～TBD-10；TBD-01 关闭、TBD-02 保留） |
 | 大作业要求 | `<基线>/大作业要求与demo/作业要求.md`（第一次小作业：用例图 + 3 个用例表，旧编号 UC-01/02/03）；`<基线>/课堂录音大作业要求部分ai整理归纳.md`（四阶段、四类角色、过程证据、追踪链、不对成品“只交一次”）；`<设计>/大作业设计文档评分要求.md/` 目录内 HTML（5 项各 20 分；“图中的方法名和参数应与接口定义一致”） | 交付物与验收标准的来源；不得把目标设计写成已实现 |
-| 旧基线 | `docs/requirements/requirements-by-phase.md`（v1.1，残留“本阶段待确认问题”） | 只作历史来源需求 `R-01…R-34` 的出处；不再作为现行需求基线（README 标“历史参考”；文首历史行在 P1 与 T6 同批加，已预先授权，2026-12-28 第 3 版） |
+| 旧基线 | `docs/requirements/requirements-by-phase.md`（v1.1，残留“本阶段待确认问题”） | 只作历史来源需求 `R-01…R-34` 的出处；不再作为现行需求基线（README 已标“历史参考”、文首历史行已加，T6，2026-12-31） |
 
 ### 2.2 已裁决与仍“未回写 / 待治理”的部分（截至 2026-12-28）
 
 - **设计对需求基线的联动修订：回写按分期执行，设计正文已允许回写（2026-12-28 第 3 版）**：`D:104-116` 与附录 C（`D:959-985`）自述“需求源文件回写状态：待下一版同步（未回写前以本清单与正文为准）”；§7.5 红线（`D:723`）要求不得表述为已完成回写。回写完成后在 `docs/trace/appendix-c-mapping.md` 对应行标“已回写至 用例 v1.1 / SRS v1.2”（P2～P4）；设计正文（附录 C 回写状态、表 6-8 第 60 码、相关偏离条目）已授权回写，经设计源（`_gen/content_a.py`/`content_b.py` 等）与既有脚本重建设计 docx/pdf，不再另行裁决。
 - **设计遗留默认冻结项：已全部冻结（U-09，2026-12-28）**：表 8-3（`D:746-750`）U-R3-01 每文书恰 1 名裁定人、U-R3-02 需求基线按设计口径改写（`PENDING_REMAP` 不阻断记 warnings、裁定中可修订命题集、空关系显式豁免、关系状态增 `REJECTED`）、U-R3-03 10% 差异度默认参数（按设计实现，见 Q-A2）。
 - **指南版本与差异度：已裁决（Q-A1/Q-A2）**：统一 v1.2 并关闭 TBD-01；10% 差异度按设计实现 `server/domain/granularity/index.js`（只提示不阻断、参数可配置），覆盖 D-10“不自动计算”，TBD-02 保留为参数依据。
-- **SRS 文档实体：已裁决（Q-A4/BL-4）**：唯一基线 `..._v1.1_评审修订.docx`（真源 `<需求>/_src/01～05`）；`..._v1.0.docx`（99 RID，缺 RID-F6-20）与 `第五十六组_..._v1.0.docx`（100 RID，编号却写 `SRS-LAAS-56-v1.3`、无修订记录）归档、不改不重建；`make_srs.py` 默认输出名/编号随 T5 治理到 SRS v1.2。
-- **设计构建入口与提交件命名：已确认（Q-A4/BL-4）**：`<设计>/_gen/build_design.py:9` 默认输出 `..._第56组_v1.0.docx`，T5 改为 v1.1 并统一封面/编号（封面现写“文档版本 v1.0（完整版）”）后重建 docx/pdf；**设计正文允许回写**（2026-12-28 第 3 版）：`GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码）可写入设计表 6-8、附录 C 回写状态与相关偏离条目，设计源与重建设计 docx/pdf 按既有脚本执行。
+- **SRS 文档实体：已裁决（Q-A4/BL-4）**：唯一基线 `..._v1.1_评审修订.docx`（真源 `<需求>/_src/01～05`）；`..._v1.0.docx`（99 RID，缺 RID-F6-20）与 `第五十六组_..._v1.0.docx`（100 RID，编号却写 `SRS-LAAS-56-v1.3`、无修订记录）归档、不改不重建；`make_srs.py` 默认输出名/编号随 T5 治理到 SRS v1.2。**T5 已执行（2026-12-31）**：`make_srs.py` 的 `VERSION=v1.2`、`DOC_NO=SRS-LAAS-56-v1.2` 统一驱动默认输出名（`..._软件需求规格说明书_v1.2.docx`）、封面版本、文档信息、页眉，并补 v1.1 评审修订记录行（依据 `00_SRS决策记录.md` §五）；v1.2 修订行与日期在回写内容冻结出正式件时补（D-7），SRS v1.2 docx 本阶段**未**重建（内容回写在 T7～T9）。`用例/_build/make_docx.py` 同步治理为 `VERSION=v1.1`（封面/默认输出名 `..._用例文档_v1.1.docx`，支持 `UC_OUT` 覆盖；v1.1 修订行同待回写批次）。
+- **设计构建入口与提交件命名：已确认（Q-A4/BL-4）**：`<设计>/_gen/build_design.py` 原默认输出 `..._第56组_v1.0.docx`，**T5 已执行（2026-12-31）**：版本常量集中于 `<设计>/_gen/doc_helpers.py` 的 `DOC_VERSION=v1.1`，由 `build_design.py` 默认输出名（`..._第56组_v1.1.docx`）、`content_a.py` 封面「文档版本 v1.1（完整版）」与 `doc_helpers.py` 页眉共同引用（设计文档无“文档编号”字段，未新增）；原提交件封面被手工加过的成员行（`卢忠源，陈浩申，李鑫科，于恒`）回流到 `content_a.py` 封面行，脚本外手工改动清零；PDF 由新增的 `<设计>/_gen/export_pdf.py` 在 Word 中更新目录域后保存 docx 并导出（无 Word 即失败，不伪造）；设计 docx/pdf 已按 v1.1 重建，与重建前 docx 逐段 diff 仅“文档版本 v1.0→v1.1”一行差异（页眉、封面、目录同步），PDF 62 页；**设计正文允许回写**（2026-12-28 第 3 版）：`GONE_USE_VERSIONED_ANNOTATION_API`（第 60 码）写入设计表 6-8、附录 C 回写状态与相关偏离条目仍待 T7～T9 回写（本轮未改动设计正文条款）。
 - **`round7_R5_复核.md` 残余项**（00:40 快审，N1 审计 result 映射、N2 表 6-8、N3 枚举/字段/方法名）：抽查 `D` 00:46 版与 PDF 文本已见修复（`表 6-8` 定义在 `497`；`EXPERT_RESOLVED` 在 `464`；`ValidationIssue` 扩展字段在 `471`；`importDocument` 在 `449`；`saveRelationDraft` 已注册在 `448`；`D-13/D-14` 入表 1-1 在 `101`；catch 审计分流在 `586-593`），但需逐条复核签名与表 7-1 断言的一致性；PDF 仍 62 页，第 41、53 页版式问题需目检——落在 T4（BL-1 已授权，新建 `docs/trace/round7-recheck.md`）。
 - **已裁决口径未回写 / 待登记项**（均以 `decided-baseline.md` 为准）：
   - 流程与状态、唯一命题集基线、多文书任务、指南 v1.2：P2 回写（用例 v1.1、SRS v1.2）。
@@ -76,7 +80,7 @@
 - 新基线（SRS v1.1、用例 v1.0、设计 v1.1、评分要求、课堂录音）均晚于代码，设计已给出目标架构与 P1–P4 路线；代码尚处 P1 之前。
 - 因此同一事实存在两套表述：**需求/用例（未回写）** = 两阶段（命题+关系标完→裁定命题→裁定关系）、任务 8 态、一任务一文书、关系基线为本人已定版命题、指南默认 v1.1；**设计（已登记）** = 四阶段、任务 9 态/文书 11 态、多文书任务、关系基线为唯一命题集、指南默认 v1.2。课堂录音 §一第 3 项“标注流程：应细分为四阶段”与 §4.1 第 3 项（用例描述表格式细节“标注/裁定流程要体现四阶段细分”）一致 → 设计方向与课堂要求一致，**用例/SRS 是回写对象**（已裁决 Q-A3/BL-2：用例 v1.1、SRS v1.2）。
 - 代码目标口径已按 `decided-baseline.md` 冻结：目标库 `argument_annotator_v2` + `database/schema_v2.sql`（默认 27 表，可选缓存 28 表）、测试库 `argument_annotator_v2_test`、MySQL ≥8.0.16；**P1 期间 `server` 仍连旧库 `argument_annotator`**，`DB_NAME` 切 v2 不得先于 backend P2 路由切换（BE-Q6 附 1；窗口由 team-lead 排期）。
-- `docs/specs/`、后续所有对外文档（README、setup）仍按旧口径介绍系统；`docs/setup.md` 现写 MySQL 8.0+/5.7 亦可、`database/schema.sql`、`DB_NAME=argument_annotator`、`/exports/<文件名>` 下载——均在 T6/T8 更新；`<用例>/README.md`“尚未完成”2 项（PDF 通读、原型回归）未销项。
+- **T6 已更新（2026-12-31）**：`docs/setup.md`、`README.md` 已按 db P1 交付改写（`argument_annotator_v2`/`schema_v2.sql` 27 表/可选缓存 28 表/迁移/夹具/测试库/预检备份对账/种子账号/P1-P2 切库时序/旧库历史标注/受控下载），`docs/requirements/requirements-by-phase.md` 已加文首历史行，`<需求>/_src` G-07 三处已回写。**仍待在后续任务更新**：README 第一节“项目简介”的流程阶段与二级标签（`GM-C`→`SM-C`）等口径在 T7/T8 回写；README/setup 的接口与安全说明（权限、CORS 白名单、默认密码策略、`DB_USER=laas_app` 授权脚本 `database/grants/app_account_grants.sql` 落盘后的换号步骤）在 T8；`<用例>/README.md`“尚未完成”2 项（PDF 通读、原型回归）未销项；`docs/setup.md` 中 `CORS_ORIGIN=*` 现值将在 T8 改白名单口径。
 - demo-defense 本轮暂停；其“现状可演示 vs 设计规划”区分说明恢复后再用于映射表状态列与答辩材料口径核对。
 
 ### 3.2 文档间已知不一致（登记 + 裁决状态；已裁决项按分期回写，未回写的保持“待下一版同步”表述）

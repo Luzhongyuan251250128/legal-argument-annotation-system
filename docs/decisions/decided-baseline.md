@@ -37,19 +37,19 @@
 |---|---|
 | 版本号 | 用例 **v1.1**；SRS **v1.2**；设计 **v1.1**（统一重建，正文允许回写，2026-12-28 第 3 版）；指南 **v1.2** |
 | 文档实体 | SRS 唯一基线 `..._v1.1_评审修订.docx`，真源 `<需求>/_src/01～05`（`make_srs.py` 的 `{{RID_MATRIX}}` 自动汇总附录 A.3）；另两份 SRS docx 归档不改；用例真源 `<用例>/00～07`；设计源 `<设计>/_gen/content_a.py`/`content_b.py` 等（`D` 为可检索全文）；`docx/pdf` 只由脚本重建、不手改 |
-| 构建脚本 | `<需求>/_build/make_srs.py`→SRS v1.2；`<用例>/_build/make_docx.py`→用例 v1.1；`<设计>/_gen/build_design.py`→设计 v1.1；默认输出名/封面/编号统一到提交件（T5 治理，已预先授权 2026-12-28 第 3 版）；设计正文回写经 `_gen/content_a.py`/`content_b.py` 等设计源与 `build_design.py` 重建 docx/pdf |
+| 构建脚本 | `<需求>/_build/make_srs.py`→SRS v1.2；`<用例>/_build/make_docx.py`→用例 v1.1；`<设计>/_gen/build_design.py`→设计 v1.1；默认输出名/封面/编号统一到提交件（T5 治理，已预先授权 2026-12-28 第 3 版）；设计正文回写经 `_gen/content_a.py`/`content_b.py` 等设计源与 `build_design.py` 重建 docx/pdf。**T5 已执行（2026-12-31）**：版本常量 `doc_helpers.DOC_VERSION=v1.1`、`make_srs.VERSION=v1.2`/`DOC_NO=SRS-LAAS-56-v1.2`、`make_docx.VERSION=v1.1`；设计 PDF 由新增 `<设计>/_gen/export_pdf.py` 在 Word 中更新目录域后保存 docx 并导出（无 Word 即失败、不伪造）；旧 `..._第56组_v1.0.pdf` 保留为历史件 |
 | 目标库 | `argument_annotator_v2`（新建；`utf8mb4` / `utf8mb4_unicode_ci`，显式 COLLATE）；旧库 `argument_annotator` 全程只读保留一阶段，不写入、不删表 |
 | 初始化 DDL | `database/schema_v2.sql`（DDL + 唯一一份种子；**默认 27 表**；`granularity_comparisons` 以注释块保留，P4 启用可选缓存时追加 `database/schema_v2_optional_cache.sql` → **28 表**；验收默认断言 27 表，启用后断言 28 表）；不使用 `SET FOREIGN_KEY_CHECKS=0`，不含 `DROP DATABASE` |
 | 迁移/预检/对账/回滚 | `database/migrations/run_all.sql`（分段 `01_users.sql`～`10_legacy_tables.sql`，每段可重入）、`00_preflight.sql`、`00_backup.sh`、`verify_migration.sql`（全项 diff=0）、`checks_p2.sql`（P2 对账）、`99_rollback.md`；结论报告 `database/reports/reconciliation.md`；`backup/`、`reports/` 为运行产物不进 git |
 | 夹具/约束测试 | `database/fixtures/`（db 唯一 owner）：`00_seed_base.sql`、`a.sql`、`a_prime.sql`、`b.sql`、`c_base.sql`、P3 `c_tc_uc12_*.sql`、`run_constraint_tests.py`；夹具用户 `#8/#11/#12/#21/#99`，明文 `test123456`（仅记 `database/README.md` 与夹具头注释）；`tests/db/` 仅门禁/适配，不维护第二份数据 |
 | 种子（`schema_v2.sql` 末段） | admin `id=1`（`username='admin'`、`roles=['admin','creator']`、`teaching_role='teacher'`、`can_export=0`、密码 `123456`）；指南 `id=1`（`version_no='v1.2'`、PUBLISHED）；关系类型 `1–5 = S/A/J/M/I`；要素类型 `1–12`（`12=SM-C`；`5=IS`、`6=Non` 不标注；标注可用 10 行） |
 | 测试库 | **`argument_annotator_v2_test`**（`TEST_DB_NAME` 默认值；库名必须 `_test` 结尾，不得等于 `argument_annotator`/`argument_annotator_v2`）；qa/Node 侧 `TEST_DB_HOST/PORT/USER/PASSWORD`，db Python 侧 `MYSQL_*` + `TEST_DB_NAME`；测试库不用 `laas_app` |
-| MySQL | **≥ 8.0.16**（CHECK、生成列、复合外键、函数生成唯一键）；本机验证实例 8.4.9（实跑待凭据）；`sql_mode` 含 `STRICT_TRANS_TABLES`；`--default-character-set=utf8mb4`；所有表 `ENGINE=InnoDB` |
+| MySQL | **≥ 8.0.16**（CHECK、生成列、复合外键、函数生成唯一键）；本机 P1 实跑：服务端 `26.7.0`（127.0.0.1:3306）、客户端 `mysql Ver 8.4.9`（见 `database/reports/reconciliation.md`；8.0.16/8.4.x 未单独实跑）；`sql_mode` 含 `STRICT_TRANS_TABLES`；`--default-character-set=utf8mb4`；所有表 `ENGINE=InnoDB` |
 | 应用账号（P3） | `laas_app`（`'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'` 同口令，占位 `__APP_DB_PASSWORD__`）；`GRANT SELECT, INSERT, UPDATE, DELETE ON argument_annotator_v2.*`，但 `audit_logs`、`export_snapshots`、`exports` 仅 `SELECT, INSERT`（越权应 `1142`）；无 DDL/GRANT/FILE/SUPER，无旧库权限；脚本 `database/grants/app_account_grants.sql`（db 编写、root 执行） |
 | `server` 配置 | `server/db.js` 读 `process.env.DB_NAME \|\| 'argument_annotator_v2'`；`DB_HOST/DB_PORT/DB_USER/DB_PASSWORD` 沿用，`charset:'utf8mb4'`、`timezone:'Z'`；P3 起 `DB_USER=laas_app`、`DB_NAME=argument_annotator_v2`；`.env.example` 同步（backend 执行） |
 | 旧库/旧脚本 | `database/schema.sql`（12 表）/`database/reset.sql` 不改内容，标“旧库 `argument_annotator` 历史基线，仅迁移对照用，不再用于新装”；`labels_legacy`、`teaching_practices_legacy`、`*_legacy` 不属附录 B 28 表，仅由迁移/归档逻辑在目标库创建；旧 `teaching_practices` 暂更名 legacy |
 | P1/P2 切库时序 | **`DB_NAME` 切 `argument_annotator_v2` 不得先于 backend P2 路由切换**（v2 不保留旧 `tasks/labels/task_assignees/audit_logs` 旧列结构）；P1 期间 `server` 仍连旧库 `argument_annotator`（旧页面可运行），v2 仅用于新模块与 qa 测试库；切换窗口由 team-lead 统一排期（与 `database/migrations/checks_p2.sql` 同里程碑联合验证）；文档不得把 P1 写成“已切 v2/新库已上线” |
-| P1 文档口径（setup/README） | 以 db P1 交付说明为准（DOC-Q3）：不按草案路径预写；登录一律“初始账号密码登录、首次登录改密”，不写“免密/任意密码”；旧需求基线 README 标“历史参考” |
+| P1 文档口径（setup/README） | 以 db P1 交付说明为准（DOC-Q3）：不按草案路径预写；登录一律“初始账号密码登录、首次登录改密”，不写“免密/任意密码”；旧需求基线 README 标“历史参考”。**T6 已按此改写 `docs/setup.md`/`README.md` 并补 `requirements-by-phase.md` 文首历史行（2026-12-31）** |
 
 ## 3. 流程、状态与领域口径
 

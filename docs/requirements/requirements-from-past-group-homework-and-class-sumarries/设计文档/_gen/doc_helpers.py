@@ -9,6 +9,8 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
 SONG, HEI, KAI, MONO = "宋体", "黑体", "楷体", "Consolas"
+# 文档版本：封面「文档版本」、页眉与 build_design.py 默认输出文件名统一引用本常量（BL-4/Q-A4；T5 版本治理）
+DOC_VERSION = "v1.1"
 BLUE = RGBColor(0x1A, 0x46, 0x7F)
 GREY = RGBColor(0x59, 0x62, 0x73)
 INK = RGBColor(0x1F, 0x24, 0x30)
@@ -138,7 +140,7 @@ class Doc:
         # header
         hp = sec.header.paragraphs[0]
         hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        r = hp.add_run("法律论证标注与教学支持系统 · 设计文档 v1.0（第 56 组）")
+        r = hp.add_run("法律论证标注与教学支持系统 · 设计文档 %s（第 56 组）" % DOC_VERSION)
         set_cn_font(r, KAI, 8.5, color=GREY)
         # footer with page field
         fp = sec.footer.paragraphs[0]

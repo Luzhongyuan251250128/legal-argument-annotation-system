@@ -6,12 +6,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEBATE = os.path.join(ROOT, "_debate")
-OUT = os.path.join(ROOT, "法律论证标注与教学支持系统_设计文档_第56组_v1.0.docx")
 FIGDIR = os.path.join(ROOT, "图")
 sys.path.insert(0, HERE)
-from doc_helpers import Doc
+from doc_helpers import Doc, DOC_VERSION
 import content_a
 import content_b
+
+OUT = os.path.join(ROOT, "法律论证标注与教学支持系统_设计文档_第56组_%s.docx" % DOC_VERSION)
 
 
 def extract_blocks(path):

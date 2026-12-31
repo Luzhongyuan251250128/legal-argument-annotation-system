@@ -12,7 +12,10 @@ from docx.oxml import OxmlElement
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(BASE, "图")
-OUT = os.path.join(BASE, "法律论证标注与教学支持系统_用例文档_v1.0.docx")
+# 版本治理（BL-4/T5）：版本号只在此处维护；默认输出文件名与封面「版本」统一引用，保证与提交件文件名一致。
+# 当前提交基线为 v1.0；回写后的下一版为 v1.1（真源为本目录 00～07 Markdown）。
+VERSION = "v1.1"
+OUT = os.environ.get("UC_OUT", os.path.join(BASE, "法律论证标注与教学支持系统_用例文档_%s.docx" % VERSION))
 
 SONG, HEI, KAI = "宋体", "黑体", "楷体"
 BLUE = RGBColor(0x1A, 0x46, 0x80)
@@ -269,7 +272,7 @@ para("完整用例文档", 20, True, HEI, WD_ALIGN_PARAGRAPH.CENTER, first=0, af
 para("（含系统用例图、用例列表、用例描述与用例关系）", 11, False, KAI, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=60)
 para("团队：____________________", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("成员：____________________", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
-para("版本：v1.0", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
+para("版本：%s" % VERSION, 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("2026 年 11 月", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 doc.add_page_break()
 
@@ -299,6 +302,8 @@ para("覆盖标注系统（指南管理、任务管理、标注执行、冲突�
 doc.add_heading("1.4　术语约定", level=2)
 para("命题、关系、个人定版、唯一命题集、唯一关系集、指南版本、标注版本、标准答案版本等术语的定义见 2.5；全文一词一义。")
 doc.add_heading("1.5　修订记录", level=2)
+# 修订记录：v1.0 首版；v1.1 行在回写内容冻结并出正式件时按 D-7 补入（版本号、日期、变更条目、依据），
+# 不得预写未完成的回写内容。
 add_table([["版本", "日期", "修订内容", "作者"],
            ["v1.0", "2026-11", "首版：16 个主用例 + 2 个被包含/子用例，BR-01～BR-87", "项目组"]],
           widths=[2.2, 3.0, 8.4, 2.2], size=9)

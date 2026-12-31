@@ -13,7 +13,12 @@ from docx.oxml import OxmlElement
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(BASE, "_src")
-OUT = os.environ.get("SRS_OUT", os.path.join(BASE, "法律论证标注与教学支持系统_软件需求规格说明书_v1.0.docx"))
+# 版本治理（BL-4/Q-A4，T5）：版本号与文档编号只在此处维护；
+# 默认输出文件名、封面「版本」、文档信息、页眉统一引用，保证与提交件文件名一致。
+# 当前提交基线为《…_v1.1_评审修订.docx》；回写后的下一版为 v1.2（真源 `_src/01～05`）。
+VERSION = "v1.2"
+DOC_NO = "SRS-LAAS-56-" + VERSION
+OUT = os.environ.get("SRS_OUT", os.path.join(BASE, "法律论证标注与教学支持系统_软件需求规格说明书_%s.docx" % VERSION))
 IMG_UC = os.path.join(os.path.dirname(BASE), "用例", "图")
 IMG_SEQ = os.path.join(os.path.dirname(BASE), "第一次作业", "个人作业", "图")
 IMG_ERD = os.path.join(os.path.dirname(BASE), "第一次作业", "第二次个人作业", "图")
@@ -350,7 +355,7 @@ RID_ROWS = load_rids()
 def setup_header_footer(section):
     hp = section.header.paragraphs[0]
     hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = hp.add_run("法律论证标注与教学支持系统　软件需求规格说明书 v1.0")
+    r = hp.add_run("法律论证标注与教学支持系统　软件需求规格说明书 %s" % VERSION)
     run_font(r, 8.5, False, SONG, GREY)
 
     fp = section.footer.paragraphs[0]
@@ -375,7 +380,7 @@ para("（IEEE 830 软件需求规格说明 + 版本 5：按系统特性组织）
 para("团队：第五十六组", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("提交人：卢忠源", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("成员：____________________________", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
-para("版本：v1.0", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
+para("版本：%s" % VERSION, 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 para("2026 年 11 月 22 日", 12, False, SONG, WD_ALIGN_PARAGRAPH.CENTER, first=0, after=8)
 page_break()
 
@@ -384,8 +389,8 @@ doc.add_heading("文档信息", level=1)
 add_table([
     ["项目", "内容"],
     ["文档名称", "法律论证标注与教学支持系统 软件需求规格说明书"],
-    ["文档编号", "SRS-LAAS-56-v1.0"],
-    ["版本", "v1.0"],
+    ["文档编号", DOC_NO],
+    ["版本", VERSION],
     ["状态", "评审稿"],
     ["模板", "IEEE 830-1998 软件需求规格说明；第 3 章采用版本 5（按系统特性组织）"],
     ["编制", "第五十六组"],
@@ -394,9 +399,13 @@ add_table([
     ["依据", "需求文档（按阶段组织）、完整用例文档 v1.0、原型、标注指南 v1.2/v1.1、课堂口径"],
 ], widths=[3.4, 12.4], size=9.5)
 doc.add_heading("修订记录", level=2)
+# 修订记录：v1.0 首版；v1.1 评审修订（依据 `../../00_SRS决策记录.md` §五，提交件
+# `…_v1.1_评审修订.docx`）；v1.2 行在回写内容冻结并出正式件时按 D-7 补入
+# （版本号、日期、变更条目、依据），不得预写未完成的回写内容。
 add_table([
     ["版本", "日期", "修订内容", "作者"],
     ["v1.0", "2026-11-22", "首版：按 IEEE 830 版本 5 组织 F1–F6 功能需求，补 3.1/3.3–3.6、附录 A–D", "第五十六组"],
+    ["v1.1", "2026-11-22", "评审修订：新增 A.3 全量 RID 追溯（100 条 RID）；补 RID-F2-17、RID-F4-13/14、RID-F3-17、RID-F5-12、RID-F6-19；D 编号统一 D-01…D-15；附录 D 改二级标题；测试编号与 `06_追溯矩阵` 对齐（依据 `00_SRS决策记录.md` §五）", "第五十六组"],
 ], widths=[2.0, 3.0, 9.0, 2.2], size=9)
 page_break()
 

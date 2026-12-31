@@ -1,4 +1,7 @@
 # 裁判文书标记需求_按阶段组织
+
+> **历史版本（历史参考）**：本文档为 v1.1 旧需求基线（按阶段组织，残留“本阶段待确认问题”），仅作历史来源需求 `R-01…R-34` 的出处保留，**不再作为现行需求基线**，内容不再修订。现行基线见 `docs/requirements/requirements-from-past-group-homework-and-class-sumarries/`（SRS v1.1 评审修订 / 用例 v1.0 / 设计 v1.1；回写目标为 SRS v1.2 / 用例 v1.1）与 `docs/decisions/decided-baseline.md`。
+
 **裁判文书论证结构标记系统**
 需求文档（按用例阶段组织）
 | 文档版本 | v1.1 |
