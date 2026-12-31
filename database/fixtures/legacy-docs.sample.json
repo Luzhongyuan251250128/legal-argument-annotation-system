@@ -1,0 +1,295 @@
+{
+  "_meta": {
+    "name": "legacy-docs.sample.json",
+    "owner": "db-migration",
+    "generatedAt": "2026-12-31",
+    "basis": "FE-Q4 / DB-Q4 旧文书只读展示字段；数据基于 database/migrations/sample_old_data.sql 的合成旧样例重新编排，已脱敏，不连接生产库、不写任何库",
+    "schemaVersion": "P1",
+    "idRange": "documentId/taskId/taskDocumentId = 9001..9003（仅 JSON 样例编号，与 database/fixtures 的 DB 夹具 id 1..5 / 42 / 88 不冲突）",
+    "utf16Rule": "startIndex/endIndex 为 UTF-16 码元闭开区间 [start,end)，与 JS sourceText.slice(start,end) 严格一致；增补平面字符（代理对）占 2 码元；禁止用 CHAR_LENGTH/码点下标换算",
+    "fieldMapping": "documentId=documents.id；docCode=documents.doc_code；sourceText=documents.source_text；textLengthUtf16=documents.text_length_utf16；reasonStart/reasonEnd=documents.reason_start/reason_end；propositions=propositions(annotation_versions.stage='PROPOSITION')；relations=relations+relation_endpoints；taskId=tasks.id；taskDocumentId=task_documents.id；docState=task_documents.doc_state",
+    "validation": "python database/fixtures/run_constraint_tests.py（含 JSON-1..JSON-3 校验：可解析 / textLengthUtf16 一致 / 每个 proposition 的 slice 回环一致 / dedupKey 与端点一致 / 索引不越界）",
+    "knownDrift": [
+      "R-DB-01 已裁决（2026-12-31，team-lead）：旧夹具 propositions #1001 固定为 [4,13)，slice(4,13)==='，被告应当支付欠款'（9 字）；原 [4,12) 只有 8 个 UTF-16 码元、与 9 字期望串不符，已废弃。本样例所有 startIndex/endIndex 均按 UTF-16 码元重新计算。",
+      "reason_text 不落库（DB-Q4）：前端用 sourceText.slice(reasonStart, reasonEnd) 派生理由文本；本样例 reasonStart/reasonEnd 为 UTF-16 码元，reason 切片可能含空行与连续空格（原样保留）。",
+      "旧 final 数据只读（docState ∈ ADJUDICATED/EXPORTED）：不可续裁、不可改标注；docState 取值同 task_documents.doc_state 11 态。",
+      "relations[].dedupKey 与 relations.dedup_key 逻辑格式一致：type|端点 ref（命题用 propCode，嵌套关系用 relCode），S/A 按 ordinal 有序，J/M/I 端点排序；嵌套端点的 relation_endpoints.child_relation_id 指向同版本子关系。",
+      "样例为合成数据（非真实裁判文书），仅用于前端 charIndex/切片与图示渲染回归；不含任何真实当事人信息。"
+    ]
+  },
+  "documents": [
+    {
+      "documentId": 9001,
+      "docCode": "SAMPLE-A",
+      "title": "合成样例A（普通多段）",
+      "taskId": 9001,
+      "taskDocumentId": 9001,
+      "docState": "ADJUDICATED",
+      "sourceText": "本院认为，被告应当支付欠款。\n\n被告未按期履行，应当承担违约责任。\n\n判决如下：被告于本判决生效之日起十日内支付。",
+      "textLengthUtf16": 57,
+      "reasonStart": 0,
+      "reasonEnd": 33,
+      "propositions": [
+        {
+          "propCode": "p1",
+          "text": "被告应当支付欠款",
+          "primaryCode": "GM",
+          "secondaryCode": null,
+          "startIndex": 5,
+          "endIndex": 13,
+          "sortOrder": 1
+        },
+        {
+          "propCode": "p2",
+          "text": "被告未按期履行",
+          "primaryCode": "GF",
+          "secondaryCode": null,
+          "startIndex": 16,
+          "endIndex": 23,
+          "sortOrder": 2
+        },
+        {
+          "propCode": "p3",
+          "text": "应当承担违约责任",
+          "primaryCode": "GM",
+          "secondaryCode": null,
+          "startIndex": 24,
+          "endIndex": 32,
+          "sortOrder": 3
+        },
+        {
+          "propCode": "p4",
+          "text": "被告于本判决生效之日起十日内支付",
+          "primaryCode": "SM",
+          "secondaryCode": null,
+          "startIndex": 40,
+          "endIndex": 56,
+          "sortOrder": 4
+        }
+      ],
+      "relations": [
+        {
+          "relCode": "r1",
+          "typeCode": "S",
+          "dedupKey": "S|p2|p3",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "SOURCE",
+              "endpointType": "PROPOSITION",
+              "ref": "p2"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "TARGET",
+              "endpointType": "PROPOSITION",
+              "ref": "p3"
+            }
+          ]
+        },
+        {
+          "relCode": "r2",
+          "typeCode": "A",
+          "dedupKey": "A|p1|r1",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "SOURCE",
+              "endpointType": "PROPOSITION",
+              "ref": "p1"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "TARGET",
+              "endpointType": "RELATION",
+              "ref": "r1"
+            }
+          ]
+        }
+      ],
+      "knownDrift": [
+        "含嵌套关系 r2=A(p1,r1)：endpointType='RELATION'、ref='r1'（对应 relation_endpoints.child_relation_id）；前端渲染时 r2 的第二个端点是关系节点。",
+        "段落间以 \\n\\n 分隔；reason 切片覆盖前两段（含空行）。"
+      ]
+    },
+    {
+      "documentId": 9002,
+      "docCode": "SAMPLE-B",
+      "title": "合成样例B（含 emoji / 增补平面字符代理对）",
+      "taskId": 9002,
+      "taskDocumentId": 9002,
+      "docState": "EXPORTED",
+      "sourceText": "本院认为，被告😀应当支付欠款𠀀。\n\n判决如下：驳回上诉，维持原判。",
+      "textLengthUtf16": 35,
+      "reasonStart": 0,
+      "reasonEnd": 18,
+      "propositions": [
+        {
+          "propCode": "p1",
+          "text": "本院认为",
+          "primaryCode": "GF",
+          "secondaryCode": null,
+          "startIndex": 0,
+          "endIndex": 4,
+          "sortOrder": 1
+        },
+        {
+          "propCode": "p2",
+          "text": "被告😀应当支付欠款𠀀",
+          "primaryCode": "GM",
+          "secondaryCode": null,
+          "startIndex": 5,
+          "endIndex": 17,
+          "sortOrder": 2
+        },
+        {
+          "propCode": "p3",
+          "text": "驳回上诉，维持原判",
+          "primaryCode": "SM",
+          "secondaryCode": null,
+          "startIndex": 25,
+          "endIndex": 34,
+          "sortOrder": 3
+        }
+      ],
+      "relations": [
+        {
+          "relCode": "r1",
+          "typeCode": "S",
+          "dedupKey": "S|p1|p2",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "SOURCE",
+              "endpointType": "PROPOSITION",
+              "ref": "p1"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "TARGET",
+              "endpointType": "PROPOSITION",
+              "ref": "p2"
+            }
+          ]
+        },
+        {
+          "relCode": "r2",
+          "typeCode": "M",
+          "dedupKey": "M|p2|p3",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "MEMBER",
+              "endpointType": "PROPOSITION",
+              "ref": "p2"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "MEMBER",
+              "endpointType": "PROPOSITION",
+              "ref": "p3"
+            }
+          ]
+        }
+      ],
+      "knownDrift": [
+        "含增补平面字符 😀(U+1F600) 与 𠀀(U+20000)：各占 2 个 UTF-16 码元、1 个码点；p2 的 [start,end) 跨两个代理对，用 sourceText.length 与 slice 校验，不要用码点下标。",
+        "textLengthUtf16 比字符串码点数多 2（两个代理对各 +1）；MySQL CHAR_LENGTH 会少算 2，禁止用它换算索引。"
+      ]
+    },
+    {
+      "documentId": 9003,
+      "docCode": "SAMPLE-C",
+      "title": "合成样例C（连续空行 / 连续空格 / 仅含空格的空行）",
+      "taskId": 9003,
+      "taskDocumentId": 9003,
+      "docState": "PENDING_RELATION_ADJUDICATION",
+      "sourceText": "本院认为，    被告    应当支付欠款。\n\n\n判决如下：被告于本判决生效之日起支付。\n  \n被告负担诉讼费用。",
+      "textLengthUtf16": 57,
+      "reasonStart": 0,
+      "reasonEnd": 22,
+      "propositions": [
+        {
+          "propCode": "p1",
+          "text": "本院认为",
+          "primaryCode": "GF",
+          "secondaryCode": null,
+          "startIndex": 0,
+          "endIndex": 4,
+          "sortOrder": 1
+        },
+        {
+          "propCode": "p2",
+          "text": "应当支付欠款",
+          "primaryCode": "GM",
+          "secondaryCode": null,
+          "startIndex": 15,
+          "endIndex": 21,
+          "sortOrder": 2
+        },
+        {
+          "propCode": "p3",
+          "text": "被告于本判决生效之日起支付",
+          "primaryCode": "SM",
+          "secondaryCode": null,
+          "startIndex": 30,
+          "endIndex": 43,
+          "sortOrder": 3
+        },
+        {
+          "propCode": "p4",
+          "text": "被告负担诉讼费用",
+          "primaryCode": "SM",
+          "secondaryCode": null,
+          "startIndex": 48,
+          "endIndex": 56,
+          "sortOrder": 4
+        }
+      ],
+      "relations": [
+        {
+          "relCode": "r1",
+          "typeCode": "S",
+          "dedupKey": "S|p1|p2",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "SOURCE",
+              "endpointType": "PROPOSITION",
+              "ref": "p1"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "TARGET",
+              "endpointType": "PROPOSITION",
+              "ref": "p2"
+            }
+          ]
+        },
+        {
+          "relCode": "r2",
+          "typeCode": "J",
+          "dedupKey": "J|p2|p4",
+          "endpoints": [
+            {
+              "ordinal": 0,
+              "endpointRole": "MEMBER",
+              "endpointType": "PROPOSITION",
+              "ref": "p2"
+            },
+            {
+              "ordinal": 1,
+              "endpointRole": "MEMBER",
+              "endpointType": "PROPOSITION",
+              "ref": "p4"
+            }
+          ]
+        }
+      ],
+      "knownDrift": [
+        "含连续空行（\\n\\n\\n）、连续空格（4 个空格）与仅含 2 个空格的空行：文本按原样保留，服务端/前端都不做 trim 或空白压缩；reason 切片同样保留这些空白。",
+        "propositions 的 text 为 sourceText 的精确切片（不 trim）；高亮渲染时不要把空白折叠掉，否则与 slice 结果不一致。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# 运行产物（不进 git）；database/reports/reconciliation.md 为交付报告，需入库
+backup/
+reports/*.txt
+reports/*.log
+reports/*.tsv
+.env
