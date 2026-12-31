@@ -1,6 +1,7 @@
 # ---- 密钥与环境（务必不要提交） ----
 .env
 .env.*
+!server/.env.example
 *.key
 *.pem
 token*.txt
