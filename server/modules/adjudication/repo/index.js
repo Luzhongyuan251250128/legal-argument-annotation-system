@@ -193,6 +193,35 @@ function createAdjudicationRepo() {
       return Number(packetOf(raw).affectedRows || 0);
     },
 
+    /**
+     * E06 重锁后裁定人续存草稿：`status='SUSPENDED' → 'DRAFT'`（乐观锁 `version`，草稿条目保留）。
+     * 仅当行仍为 SUSPENDED 且 `version = expectedVersion` 时生效（0 行 → 版本失配/状态已变）。
+     *
+     * @param {object} tx
+     * @param {number} adjudicationId
+     * @param {number} expectedVersion
+     * @param {{basedOnVersionIds?: number[], uniquePropositionSetId?: number}} [patch]
+     * @returns {Promise<number>} 受影响行数
+     */
+    async resumeSuspendedDraft(tx, adjudicationId, expectedVersion, patch) {
+      const sets = ["status = 'DRAFT'", 'version = version + 1'];
+      const params = [];
+      if (patch && patch.basedOnVersionIds !== undefined) {
+        sets.push('based_on_version_ids = ?');
+        params.push(JSON.stringify(patch.basedOnVersionIds));
+      }
+      if (patch && patch.uniquePropositionSetId !== undefined) {
+        sets.push('unique_proposition_set_id = ?');
+        params.push(patch.uniquePropositionSetId);
+      }
+      params.push(adjudicationId, expectedVersion);
+      const raw = await tx.query(
+        `UPDATE adjudications SET ${sets.join(', ')} WHERE id = ? AND status = 'SUSPENDED' AND version = ?`,
+        params,
+      );
+      return Number(packetOf(raw).affectedRows || 0);
+    },
+
     /** 某文书某阶段全部会话行（按 round_no）。 */
     async listByDocumentStage(conn, taskDocumentId, stage) {
       const raw = await conn.query(
@@ -266,6 +295,33 @@ function createAdjudicationItemRepo() {
         count += 1;
       }
       return count;
+    },
+
+    /**
+     * 专家争议占位条目写入/更新（T10：`adjudication_items(EXPERT_REF / EXPERT_RESOLVED)`）。
+     * 唯一键 `(adjudication_id, item_type, target_key)` 命中时更新动作/引用/理由。
+     *
+     * @param {object} tx
+     * @param {{adjudicationId:number, itemType:'RELATION'|'PROPOSITION', targetKey:string,
+     *   action:'EXPERT_REF'|'EXPERT_RESOLVED', expertReferralId:number, reason:string, createdBy:number}} row
+     * @returns {Promise<void>}
+     */
+    async upsertReferralItem(tx, row) {
+      await tx.query(
+        'INSERT INTO adjudication_items (adjudication_id, item_type, target_key, action, reason, ' +
+          'expert_referral_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+          'ON DUPLICATE KEY UPDATE action = VALUES(action), reason = VALUES(reason), ' +
+          'expert_referral_id = VALUES(expert_referral_id)',
+        [
+          row.adjudicationId,
+          row.itemType,
+          row.targetKey,
+          row.action,
+          row.reason,
+          row.expertReferralId,
+          row.createdBy,
+        ],
+      );
     },
   };
   return repo;

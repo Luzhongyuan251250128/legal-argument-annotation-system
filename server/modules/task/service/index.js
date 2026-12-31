@@ -160,7 +160,7 @@ function isSupportedFile(filename) {
  * @returns {object} TaskDocumentQueryPort
  */
 function createTaskDocumentQueryPort(deps = {}) {
-  const { taskDocumentRepo, documentRepo, taskDocumentQueryBridge } = deps;
+  const { taskDocumentRepo, taskRepo, documentRepo, taskDocumentQueryBridge } = deps;
   if (!taskDocumentRepo) throw new TypeError('createTaskDocumentQueryPort requires taskDocumentRepo');
 
   return {
@@ -217,6 +217,40 @@ function createTaskDocumentQueryPort(deps = {}) {
     async getTaskDocument(taskId, documentId) {
       const found = await taskDocumentRepo.findTaskDocument(deps.pool, taskId, documentId);
       return found || null;
+    },
+
+    /**
+     * 任务摘要（additive 只读方法；导出/专家开关判定用）：`tasks` 行 → 驼峰对象。
+     * @param {object} conn pool 或事务连接
+     * @param {number} taskId
+     * @returns {Promise<object|null>} `{id, taskCode, name, status, guidelineVersionId,
+     *   expertReferralEnabled, expertBackfillDays, createdBy, version}`；不存在返回 null
+     */
+    async getTask(conn, taskId) {
+      if (!taskRepo) throw new Error('TaskDocumentQueryPort.getTask requires taskRepo');
+      const row = await taskRepo.findById(conn, taskId);
+      if (!row) return null;
+      return {
+        id: Number(row.id),
+        taskCode: row.task_code,
+        name: row.name,
+        status: row.status,
+        guidelineVersionId: Number(row.guideline_version_id),
+        expertReferralEnabled: Number(row.expert_referral_enabled) === 1,
+        expertBackfillDays: Number(row.expert_backfill_days),
+        createdBy: Number(row.created_by),
+        version: Number(row.version),
+      };
+    },
+
+    /**
+     * 任务下全部文书（additive 只读方法；导出聚合用），按 `sequence_no, id` 升序。
+     * @param {object} conn pool 或事务连接
+     * @param {number} taskId
+     * @returns {Promise<object[]>} TaskDocumentDTO[]
+     */
+    async listTaskDocuments(conn, taskId) {
+      return taskDocumentRepo.listByTask(conn, taskId);
     },
 
     /**

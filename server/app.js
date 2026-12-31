@@ -8,12 +8,13 @@
  *   （import 不 listen；`npm start` 仍为 `node app.js`）。
  * - 中间件顺序：trust proxy → kernel `traceMiddleware`（写 `req.traceId`、回 `X-Trace-Id`，旧路由也生效）
  *   → cors → json/urlencoded → `/health` → 静态前端 → 路由 → kernel `notFoundHandler` + `errorHandler`。
- * - 路由装配：保留路由（auth/users/admin/labels/teaching）+ 旧过渡路由（未启用 410 批次时服务旧实现）
- *   + 6 个模块 router（task/annotation/adjudication/export/teaching/guide，均以 authRequired 挂载）。
- * - `/exports` 静态目录：P1–P2 暂留；P3（T11/T12）与 `POST /exports` 410 同批移除
- *   （`LEGACY_STATIC_EXPORTS=0` 可提前关闭）。
- * - 旧接口 410 批次：环境变量 `LEGACY_410_BATCHES`（默认空 = 全部未启用，旧页面继续可用）；
- *   可用批次见 `server/routes/legacy410.js`。
+ * - 路由装配：保留路由（auth/users/admin/labels/teaching）+ 旧过渡路由（410 批次开关）+
+ *   6 个模块 router（task/annotation/adjudication/export/teaching/guide，均以 authRequired 挂载）。
+ * - P3（T11/T12）：`/exports` 静态目录**已移除**（`GET /exports/*` 未命中走 kernel 404）；
+ *   旧裁定路由 `POST /tasks/:id/adjudicate` 已删除（404）；保留路由与 `/health` 统一切
+ *   kernel/http 信封 `{code,bizCode,message,data,traceId}`。
+ * - 旧接口 410 批次：环境变量 `LEGACY_410_BATCHES`（默认空 = 全部未启用）；
+ *   可用批次见 `server/routes/legacy410.js`（P3 建议值见 `server/.env.example`）。
  */
 
 require('dotenv').config();
@@ -62,18 +63,19 @@ function createApp(deps = {}) {
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
 
-  // 静态资源：导出的文件（P3 移除；`LEGACY_STATIC_EXPORTS=0` 可提前关闭）
-  if (process.env.LEGACY_STATIC_EXPORTS !== '0') {
-    app.use('/exports', express.static(path.join(__dirname, 'exports')));
-  }
-
-  // 健康检查（P1–P2 旧形；P3 切统一信封）
-  app.get('/health', (req, res) => res.json({ code: 0, message: 'ok', data: { ts: Date.now() } }));
+  // 健康检查（P3 起统一信封：{code:0,bizCode:'OK',message:'ok',data:{ts},traceId}）
+  app.get('/health', (req, res) =>
+    send(
+      res,
+      { ...ServiceResult.ok({ ts: Date.now() }, req.traceId), message: 'ok' },
+      req.traceId,
+    ),
+  );
 
   // 前端静态页面：访问 / 直接打开 index.html
   app.use('/', express.static(path.join(__dirname, '..', 'frontend')));
 
-  /* ---------------- 保留路由（P3 统一切信封） ---------------- */
+  /* ---------------- 保留路由（P3 统一切 kernel/http 信封） ---------------- */
 
   app.use('/auth', require('./routes/auth'));
   app.use('/users', authRequired, require('./routes/users').createUsersRouter({
@@ -85,6 +87,7 @@ function createApp(deps = {}) {
     pool: container.pool,
     txKernel: container.txKernel,
     auditService: container.auditService,
+    permissionService: container.permissionService,
   }));
   app.use('/labels', authRequired, require('./routes/labels')({
     pool: container.pool,
@@ -93,11 +96,10 @@ function createApp(deps = {}) {
   }));
   app.use('/teaching', authRequired, require('./routes/teaching'));
 
-  /* ---------------- 旧过渡路由（410 批次未启用时服务旧实现） ---------------- */
+  /* ---------------- 旧过渡路由（410 批次开关；P3 清理旧实现，未启用时 kernel 404） ---------------- */
 
   app.use('/tasks', authRequired, require('./routes/tasks')({ legacy410 }));
   app.use('/tasks', authRequired, require('./routes/annotations')({ legacy410 }));
-  app.use('/tasks', authRequired, require('./routes/adjudications')({ legacy410 }));
   app.use('/exports', authRequired, require('./routes/exports')({ legacy410 }));
 
   /* ---------------- 6 个模块 router ---------------- */

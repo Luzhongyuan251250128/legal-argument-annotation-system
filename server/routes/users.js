@@ -1,16 +1,14 @@
 'use strict';
 
 /**
- * 用户路由（保留路由；kernel+users 归属，spec §2「users.js」、§3.5、B5/G-07）。
+ * 用户路由（保留路由；kernel+users 归属，spec §2「users.js」、§3.5、B5/G-07；P3 T12 统一信封）。
  *
- * P2 改造（与 db 新 `audit_logs` 列生效 / `DB_NAME` 切 v2 同批）：
- * - `POST /users/me/deactivate` 改为**仅** `UPDATE users SET status=0 WHERE id=?`：
+ * - `GET /users`（用户/标注人/裁定人下拉）、`PUT /users/me`（个人资料）、`PUT /users/me/password`；
+ * - `POST /users/me/deactivate` **仅** `UPDATE users SET status=0 WHERE id=?`：
  *   不物理删任何任务/标注/裁定/导出数据、不改 username；管理员不可被注销
  *   （422 `VALIDATION_ACTION_NOT_ALLOWED`）；本人注销审计 `MEMBER_PERMISSION` / `user.deactivate.self`。
- * - 其余端点（GET /users、PUT /users/me、PUT /users/me/password）行为不变。
  *
- * 信封：保留路由在 P3（T12）统一切 `{code,bizCode,message,data,traceId}`；P1–P2 保持旧
- * `{code,message,data}`（成功 code:0）。失败时在旧信封上附加 `bizCode` 字段（additive）。
+ * 响应统一 kernel/http 信封 `{code,bizCode,message,data,traceId}`；错误码取 60 码表。
  *
  * @param {{pool: object, txKernel: object, auditService: object}} deps
  * @returns {object} express.Router
@@ -22,13 +20,14 @@ function createUsersRouter(deps = {}) {
   const express = require('express');
   const bcrypt = require('bcryptjs');
   const router = express.Router();
-  const { ok, fail } = require('../utils/response');
+  const { send, ServiceResult } = require('../kernel/http');
   const { authRequired } = require('../middleware/auth');
   const { toUser } = require('./auth');
 
-  /** 旧信封 + bizCode 附加（P3 统一切新信封前的过渡形态）。 */
-  const failWithBiz = (res, message, status, bizCode) =>
-    res.status(status).json({ code: status, bizCode, message, data: null });
+  const traceIdOf = (req) => (req && typeof req.traceId === 'string' ? req.traceId : '');
+  const ok = (res, req, data) => send(res, ServiceResult.ok(data, traceIdOf(req)), traceIdOf(req));
+  const failBiz = (res, req, status, bizCode, message, data) =>
+    send(res, ServiceResult.fail(status, bizCode, message, data === undefined ? null : data, traceIdOf(req)), traceIdOf(req));
 
   /** 解析 roles（JSON 数组或字符串）。 */
   function parseRoles(value) {
@@ -81,45 +80,55 @@ function createUsersRouter(deps = {}) {
         name: u.name,
         shortName: u.shortName,
       }));
-      ok(res, { items: users, annotators, adjudicators });
+      return ok(res, req, { items: users, annotators, adjudicators });
     } catch (e) {
-      fail(res, '查询失败：' + e.message);
+      return send(res, e, traceIdOf(req));
     }
   });
 
   // 更新个人资料
   router.put('/me', authRequired, async (req, res) => {
     const { displayName, email, phone, organization } = req.body || {};
-    if (!displayName || !displayName.trim()) return fail(res, '显示名称不能为空');
+    if (!displayName || !displayName.trim()) {
+      return failBiz(res, req, 422, 'VALIDATION_REQUIRED_FIELD_MISSING', '显示名称不能为空', {
+        issues: [{ bizCode: 'VALIDATION_REQUIRED_FIELD_MISSING', field: 'displayName', detail: '显示名称必填' }],
+      });
+    }
     try {
       await pool.query(
         'UPDATE users SET display_name = ?, email = ?, phone = ?, organization = ? WHERE id = ?',
         [displayName.trim(), email || null, phone || null, organization || null, req.user.id],
       );
       const [rows] = await pool.query('SELECT * FROM users WHERE id = ? LIMIT 1', [req.user.id]);
-      ok(res, toUser(rows[0]));
+      return ok(res, req, toUser(rows[0]));
     } catch (e) {
-      fail(res, '更新失败：' + e.message);
+      return send(res, e, traceIdOf(req));
     }
   });
 
   // 修改密码
   router.put('/me/password', authRequired, async (req, res) => {
     const { currentPassword, newPassword } = req.body || {};
-    if (!currentPassword || !newPassword) return fail(res, '请填写完整');
-    if (newPassword.length < 8) return fail(res, '新密码至少 8 位');
+    if (!currentPassword || !newPassword) {
+      return failBiz(res, req, 422, 'VALIDATION_REQUIRED_FIELD_MISSING', '请填写完整');
+    }
+    if (newPassword.length < 8) {
+      return failBiz(res, req, 422, 'VALIDATION_ACTION_NOT_ALLOWED', '新密码至少 8 位');
+    }
     try {
       const [rows] = await pool.query('SELECT password_hash FROM users WHERE id = ? LIMIT 1', [req.user.id]);
       const user = rows[0];
-      if (!user) return fail(res, '用户不存在');
+      if (!user) return failBiz(res, req, 401, 'AUTH_REQUIRED', '用户不存在');
       const match = await bcrypt.compare(currentPassword, user.password_hash);
-      if (!match) return fail(res, '当前密码不正确');
-      if (currentPassword === newPassword) return fail(res, '新密码不能与当前密码相同');
+      if (!match) return failBiz(res, req, 422, 'VALIDATION_ACTION_NOT_ALLOWED', '当前密码不正确');
+      if (currentPassword === newPassword) {
+        return failBiz(res, req, 422, 'VALIDATION_ACTION_NOT_ALLOWED', '新密码不能与当前密码相同');
+      }
       const hash = await bcrypt.hash(newPassword, 10);
       await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, req.user.id]);
-      ok(res, { ok: true });
+      return ok(res, req, { ok: true });
     } catch (e) {
-      fail(res, '修改失败：' + e.message);
+      return send(res, e, traceIdOf(req));
     }
   });
 
@@ -130,10 +139,10 @@ function createUsersRouter(deps = {}) {
         req.user.id,
       ]);
       const row = userRows[0];
-      if (!row) return failWithBiz(res, '用户不存在', 401, 'AUTH_REQUIRED');
+      if (!row) return failBiz(res, req, 401, 'AUTH_REQUIRED', '用户不存在');
       const roles = parseRoles(row.roles);
       if (roles.includes('admin')) {
-        return failWithBiz(res, '系统管理员账号不可注销', 422, 'VALIDATION_ACTION_NOT_ALLOWED');
+        return failBiz(res, req, 422, 'VALIDATION_ACTION_NOT_ALLOWED', '系统管理员账号不可注销');
       }
 
       await txKernel.withTransaction(async (tx) => {
@@ -148,13 +157,13 @@ function createUsersRouter(deps = {}) {
           before: { username: row.username, status: Number(row.status) },
           after: { status: 0 },
           result: 'SUCCESS',
-          traceId: typeof req.traceId === 'string' ? req.traceId : undefined,
+          traceId: traceIdOf(req) || undefined,
           ip: req.ip === undefined ? null : req.ip,
         });
       });
-      ok(res, { ok: true });
+      return ok(res, req, { ok: true });
     } catch (e) {
-      fail(res, '注销失败：' + e.message);
+      return send(res, e, traceIdOf(req));
     }
   });
 

@@ -20,8 +20,12 @@
 const crypto = require('node:crypto');
 const { normalizeOperator, toIso, auditAccessDenied, auditBusinessFailure } = require('../../shared/audit');
 
-/** 命题可编辑的文书态。 */
-const PROPOSITION_EDITABLE_STATES = Object.freeze(['PENDING_ANNOTATION', 'PROPOSITION_ANNOTATING']);
+/** 命题可编辑的文书态（`PROP_ADJ_SUSPENDED`：E05 重开个人定版后标注人可重新保存草稿/定版，E06 依据全员 FROZEN 决定是否回待命题裁定）。 */
+const PROPOSITION_EDITABLE_STATES = Object.freeze([
+  'PENDING_ANNOTATION',
+  'PROPOSITION_ANNOTATING',
+  'PROP_ADJ_SUSPENDED',
+]);
 /** 关系可编辑的文书态。 */
 const RELATION_EDITABLE_STATES = Object.freeze(['RELATION_ANNOTATING']);
 /** 关系裁定阶段及之后的文书态（迟到版本判定）。 */
@@ -665,8 +669,11 @@ function createAnnotationService(deps = {}) {
           }
 
           await propositionRepo.replaceByVersion(tx, versionId, docCtx.guidelineVersionId, propositions);
-          // E02：首次保存触发 PENDING_ANNOTATION → PROPOSITION_ANNOTATING（后续为 no-op）
-          await workflowPort.apply(tx, docCtx.taskDocumentId, 'PROPOSITION_DRAFT_SAVED', op.userId);
+          // E02：首次保存触发 PENDING_ANNOTATION → PROPOSITION_ANNOTATING（后续为 no-op）；
+          // `PROP_ADJ_SUSPENDED`（E05 重开后）只允许保存草稿，不触发 E02、不改变挂起态（E06 由 finalize 触发）
+          if (docCtx.docState !== 'PROP_ADJ_SUSPENDED') {
+            await workflowPort.apply(tx, docCtx.taskDocumentId, 'PROPOSITION_DRAFT_SAVED', op.userId);
+          }
 
           const version = await annotationVersionRepo.findById(tx, versionId);
           const freshCtx = await loadDocContext(tx, taskId, documentId);
@@ -824,7 +831,12 @@ function createAnnotationService(deps = {}) {
               field: 'baseVersion',
             });
           }
-          const transition = await workflowPort.apply(tx, docCtx.taskDocumentId, 'PROPOSITION_FINALIZED', op.userId);
+          const transition = await workflowPort.apply(
+            tx,
+            docCtx.taskDocumentId,
+            docCtx.docState === 'PROP_ADJ_SUSPENDED' ? 'PROPOSITION_FINALIZE_RELOCKED' : 'PROPOSITION_FINALIZED',
+            op.userId,
+          );
 
           const freshCtx = await loadDocContext(tx, taskId, documentId);
           const version = await annotationVersionRepo.findById(tx, latest.id);
@@ -1619,10 +1631,161 @@ function createAnnotationReadPort(deps = {}) {
  * @param {object} deps `{ http, domain, finalSetRepo, diagramLayoutRepo, propositionRepo, relationRepo }`
  */
 function createAnnotationResultPort(deps = {}) {
-  const { http, finalSetRepo, diagramLayoutRepo, propositionRepo, relationRepo } = deps;
+  const { http, finalSetRepo, diagramLayoutRepo, propositionRepo, relationRepo, annotationVersionRepo } = deps;
   if (!http) throw new TypeError('createAnnotationResultPort requires kernel http helpers');
   if (!finalSetRepo || !diagramLayoutRepo) throw new TypeError('createAnnotationResultPort requires annotation repos');
   const { DomainError } = http;
+
+  /* -------------------- 图示校验/终态布局辅助（T10；规则全部复用 domain） -------------------- */
+
+  /**
+   * 把持久化的 `layout_json` 归一为 `DiagramLayoutDTO` 形状（`nodes:[{key,x,y}], edges:[{from,to}]`）并
+   * 对齐到本次终态关系集：
+   * - 节点 `id` → `key`（db 夹具/旧前端可能写 `id`）；
+   * - 关系节点（key 以 `r` 开头且属于终态 relCodes）保留；不属于终态的关系节点（例如被 REJECT 的 r3）剔除，
+   *   相应边一并剔除；
+   * - 边方向统一为 `关系节点 -> 端点`（命题端点是 key 以 `p` 开头或不在 relCodeSet 中的节点）。
+   *
+   * @param {any} rawLayout
+   * @param {{relCodes: string[]}} opts
+   * @returns {object|null}
+   */
+  function normalizeLayoutForCheck(rawLayout, opts) {
+    if (!rawLayout || typeof rawLayout !== 'object') return null;
+    const relCodes = new Set((opts && opts.relCodes) || []);
+    const rawNodes = Array.isArray(rawLayout.nodes) ? rawLayout.nodes : [];
+    const rawEdges = Array.isArray(rawLayout.edges) ? rawLayout.edges : [];
+
+    const keyOf = (node) => {
+      if (!node || typeof node !== 'object') return '';
+      if (typeof node.key === 'string' && node.key !== '') return node.key;
+      if (typeof node.key === 'number') return String(node.key);
+      if (typeof node.id === 'string' && node.id !== '') return node.id;
+      if (typeof node.id === 'number') return String(node.id);
+      return '';
+    };
+
+    const nodes = [];
+    const kept = new Set();
+    for (const node of rawNodes) {
+      const key = keyOf(node);
+      if (!key) continue;
+      const looksRelation = key.startsWith('r') && !key.startsWith('p');
+      if (looksRelation && !relCodes.has(key)) continue; // 终态不存在的关系节点（如被 REJECT）
+      kept.add(key);
+      nodes.push({ ...node, key });
+    }
+
+    const edges = [];
+    for (const edge of rawEdges) {
+      if (!edge || typeof edge !== 'object') continue;
+      let from = typeof edge.from === 'string' ? edge.from : edge.from === undefined ? '' : String(edge.from);
+      let to = typeof edge.to === 'string' ? edge.to : edge.to === undefined ? '' : String(edge.to);
+      if (!from || !to) continue;
+      if (!kept.has(from) || !kept.has(to)) continue;
+      const fromIsRel = relCodes.has(from);
+      const toIsRel = relCodes.has(to);
+      if (!fromIsRel && toIsRel) {
+        const tmp = from;
+        from = to;
+        to = tmp;
+      }
+      edges.push({ ...edge, from, to });
+    }
+
+    return { ...rawLayout, nodes, edges };
+  }
+
+  /** 关系集为空/无草稿布局时的最小可校验布局（由终态关系/命题派生；不参与内容判定）。 */
+  function buildLayoutFromRelations(propositions, relations) {
+    const nodes = [];
+    let index = 0;
+    for (const prop of propositions) {
+      nodes.push({ key: prop.propCode, kind: 'proposition', x: 80 + (index % 5) * 160, y: 80 + Math.floor(index / 5) * 120 });
+      index += 1;
+    }
+    for (const rel of relations) {
+      nodes.push({ key: rel.relCode, kind: 'relation', x: 80 + (index % 5) * 160, y: 80 + Math.floor(index / 5) * 120 });
+      index += 1;
+    }
+    const edges = [];
+    for (const rel of relations) {
+      for (const ep of rel.endpoints || []) {
+        edges.push({ from: rel.relCode, to: ep.ref, type: rel.typeCode });
+      }
+    }
+    return { nodes, edges };
+  }
+
+  /**
+   * 读终态关系集/命题集 + 草稿布局（优先 ADJUDICATION_DRAFT，其次已存 UNIQUE_RELATION_SET），
+   * 调用 `DiagramConsistencyChecker.check(stage:'F4')`；返回 `{report, layoutJson}`。
+   */
+  async function checkDiagram(conn, cmd) {
+    const { DiagramConsistencyChecker } = deps.domain.diagram;
+    const relations = await finalSetRepo.listUniqueRelations(conn, cmd.uniqueRelationSetId);
+    const propositions = await finalSetRepo.listUniquePropositions(conn, cmd.uniquePropositionSetId);
+    const propCodeById = new Map(propositions.map((p) => [Number(p.id), p.propCode]));
+    const relCodeById = new Map(relations.map((r) => [Number(r.id), r.relCode]));
+    const diagramRelations = relations.map((rel) => ({
+      relCode: rel.relCode,
+      typeCode: rel.typeCode,
+      endpoints: (rel.endpoints || [])
+        .slice()
+        .sort((a, b) => Number(a.ordinal) - Number(b.ordinal))
+        .map((ep) => {
+          if (ep.endpointType === 'UNIQUE_RELATION' || ep.endpointType === 'RELATION') {
+            return { kind: 'RELATION', ref: relCodeById.get(Number(ep.childUniqueRelationId)) || '' };
+          }
+          return { kind: 'PROPOSITION', ref: propCodeById.get(Number(ep.uniquePropositionId)) || '' };
+        }),
+    }));
+    const relCodes = diagramRelations.map((rel) => rel.relCode);
+
+    let rawLayout = null;
+    if (cmd.adjudicationId) {
+      const draft = await diagramLayoutRepo.findByOwner(conn, 'ADJUDICATION_DRAFT', cmd.adjudicationId);
+      if (draft && draft.layoutJson) rawLayout = draft.layoutJson;
+    }
+    if (!rawLayout) {
+      const finalLayout = await diagramLayoutRepo.findByOwner(conn, 'UNIQUE_RELATION_SET', cmd.uniqueRelationSetId);
+      if (finalLayout && finalLayout.layoutJson) rawLayout = finalLayout.layoutJson;
+    }
+    const layoutJson = normalizeLayoutForCheck(rawLayout, { relCodes }) || buildLayoutFromRelations(propositions, diagramRelations);
+
+    const report = DiagramConsistencyChecker.check({
+      propositions: propositions.map((p) => ({ propCode: p.propCode })),
+      relations: diagramRelations,
+      layout: layoutJson,
+      stage: 'F4',
+      declareNoRelation: cmd.declareNoRelation === true,
+      noRelationReason: cmd.noRelationReason === undefined || cmd.noRelationReason === null ? null : String(cmd.noRelationReason),
+    });
+    return { report, layoutJson };
+  }
+
+  /**
+   * 裁定补救后的 `dedup_key` 重算：优先 `valueJson.relation`（typeCode+endpoints），其次显式 `valueJson.dedupKey`；
+   * 都未提供则保持原 `dedup_key`（返回 null 表示不改）。
+   * @returns {string|null}
+   */
+  function recomputeRemediationDedupKey(item, rel) {
+    const value = (item && (item.valueJson || item.value)) || {};
+    const candidate = value.relation || null;
+    if (candidate && typeof candidate.typeCode === 'string' && Array.isArray(candidate.endpoints) && candidate.endpoints.length > 0) {
+      try {
+        const { RelationValidator } = deps.domain.relation;
+        const key = RelationValidator.computeKey(candidate.typeCode, candidate.endpoints, null);
+        return typeof key === 'string' && key !== rel.dedupKey ? key : null;
+      } catch (err) {
+        return null;
+      }
+    }
+    if (typeof value.dedupKey === 'string' && value.dedupKey !== '' && value.dedupKey !== rel.dedupKey) {
+      return value.dedupKey;
+    }
+    return null;
+  }
 
   return {
     /**
@@ -1863,25 +2026,58 @@ function createAnnotationResultPort(deps = {}) {
       const guideline = cmd.guideline || null;
       const typeByCode = new Map(((guideline && guideline.relationTypes) || []).map((t) => [t.code, t]));
 
+      // GAP-025：修订唯一命题集后个人 `relation_endpoints` 仍指旧基线集（`relations.unique_proposition_set_id`），
+      // 而 `propCode` 跨修订稳定 → 新集 id 映射不到时按基线集 id 回退映射为 `propCode`。
+      const baselinePropCodeById = new Map();
+      const propCodeForEndpoint = async (ep, rel) => {
+        const id = Number(ep.propositionId);
+        const direct = propCodeById.get(id);
+        if (direct !== undefined) return direct;
+        const baselineSetId =
+          rel.uniquePropositionSetId !== undefined && rel.uniquePropositionSetId !== null
+            ? Number(rel.uniquePropositionSetId)
+            : null;
+        if (baselineSetId === null) return undefined;
+        if (!baselinePropCodeById.has(baselineSetId)) {
+          const rows = await finalSetRepo.listUniquePropositions(tx, baselineSetId);
+          baselinePropCodeById.set(
+            baselineSetId,
+            new Map(rows.map((prop) => [Number(prop.id), prop.propCode])),
+          );
+        }
+        return baselinePropCodeById.get(baselineSetId).get(id);
+      };
+
       // 候选关系：本轮 basedOn 的 SUBMITTED 关系版本（按 dedupKey 归组，按 adoptedVersionId 选择）
       const relationCandidatesByKey = new Map();
       for (const versionId of cmd.basedOnVersionIds || []) {
         const versionRelations = await relationRepo.listByVersion(tx, versionId);
         const byId = new Map(versionRelations.map((rel) => [Number(rel.id), rel]));
         for (const rel of versionRelations) {
-          const endpoints = (rel.endpoints || [])
+          const sortedEndpoints = (rel.endpoints || [])
             .slice()
-            .sort((a, b) => Number(a.ordinal) - Number(b.ordinal))
-            .map((ep) => {
-              if (ep.endpointType === 'RELATION') {
-                const child = byId.get(Number(ep.childRelationId));
-                if (!child) return null;
-                return { kind: 'RELATION', ref: child.relCode, targetKey: child.dedupKey };
+            .sort((a, b) => Number(a.ordinal) - Number(b.ordinal));
+          const endpoints = [];
+          let endpointsValid = true;
+          for (const ep of sortedEndpoints) {
+            if (ep.endpointType === 'RELATION') {
+              const child = byId.get(Number(ep.childRelationId));
+              if (!child) {
+                endpointsValid = false;
+                break;
               }
-              const propCode = propCodeById.get(Number(ep.propositionId));
-              return propCode === undefined ? null : { kind: 'PROPOSITION', ref: propCode };
-            });
-          if (endpoints.length === 0 || endpoints.some((ep) => ep === null)) continue;
+              endpoints.push({ kind: 'RELATION', ref: child.relCode, targetKey: child.dedupKey });
+              continue;
+            }
+            // eslint-disable-next-line no-await-in-loop
+            const propCode = await propCodeForEndpoint(ep, rel);
+            if (propCode === undefined) {
+              endpointsValid = false;
+              break;
+            }
+            endpoints.push({ kind: 'PROPOSITION', ref: propCode });
+          }
+          if (!endpointsValid || endpoints.length === 0) continue;
           if (!relationCandidatesByKey.has(rel.dedupKey)) relationCandidatesByKey.set(rel.dedupKey, []);
           relationCandidatesByKey.get(rel.dedupKey).push({
             versionId: Number(versionId),
@@ -1913,11 +2109,12 @@ function createAnnotationResultPort(deps = {}) {
       const relGraphs = [];
       for (const item of items) {
         if (!item) continue;
-        if (!['ADOPT', 'NEW', 'MERGE', 'AUTO_PASS'].includes(item.action)) continue;
+        // EXPERT_RESOLVED（专家回填后采纳）与 ADOPT/AUTO_PASS 同语义解析终态关系
+        if (!['ADOPT', 'NEW', 'MERGE', 'AUTO_PASS', 'EXPERT_RESOLVED'].includes(item.action)) continue;
         const value = item.valueJson || item.value || {};
         let relation = value.relation || value;
         if (!relation || !relation.typeCode || !Array.isArray(relation.endpoints)) {
-          if (item.action !== 'ADOPT' && item.action !== 'AUTO_PASS') continue;
+          if (!['ADOPT', 'AUTO_PASS', 'EXPERT_RESOLVED'].includes(item.action)) continue;
           const targetKey = item.targetKey === undefined || item.targetKey === null ? '' : String(item.targetKey);
           const candidates = relationCandidatesByKey.get(targetKey) || [];
           let candidate = null;
@@ -2122,47 +2319,120 @@ function createAnnotationResultPort(deps = {}) {
         });
       }
 
+      // 受影响个人关系 → PENDING_RELABEL（BR-82；端点直接引用被修订/移除的唯一命题）
+      const changedPropositionIds = new Set();
+      if (cmd.kind !== 'ADD' && targetId !== null && targetId !== undefined) changedPropositionIds.add(Number(targetId));
+      for (const id of removedIds) changedPropositionIds.add(Number(id));
+
+      const affectedRelationIds = [];
+      const affectedTargetKeys = [];
+      let pendingTieCount = 0;
+      if (annotationVersionRepo && relationRepo) {
+        const roundNo = cmd.roundNo || current.roundNo || 1;
+        const latest = await annotationVersionRepo.listLatestPerAnnotator(
+          tx,
+          cmd.taskDocumentId,
+          roundNo,
+          'RELATION',
+        );
+        for (const row of latest) {
+          if (row.status !== 'SUBMITTED') continue;
+          const versionRelations = await relationRepo.listByVersion(tx, row.versionId);
+          for (const rel of versionRelations) {
+            const directPropIds = (rel.endpoints || [])
+              .filter((ep) => ep.endpointType === 'PROPOSITION')
+              .map((ep) => Number(ep.propositionId));
+            const affected = directPropIds.some((id) => changedPropositionIds.has(id));
+            if (affected) {
+              if (!affectedRelationIds.includes(rel.id)) {
+                affectedRelationIds.push(rel.id);
+                if (!affectedTargetKeys.includes(rel.dedupKey)) affectedTargetKeys.push(rel.dedupKey);
+              }
+              await relationRepo.updateRemediation(tx, rel.id, {
+                status: 'PENDING_RELABEL',
+                statusReason: 'UNIQUE_PROPOSITION_REVISED',
+              });
+            } else if (rel.status === 'PENDING_TIE') {
+              pendingTieCount += 1;
+            }
+          }
+        }
+      }
+
       return {
         uniquePropositionSetId: newSetId,
         revisionNo,
         supersededSetId: current.id,
         revisionRows: revisionRows.length,
-        affectedTargetKeys: [],
-        affectedRelationIds: [],
-        pending: { PENDING_RELABEL: 0, PENDING_TIE: 0 },
+        affectedTargetKeys,
+        affectedRelationIds,
+        pending: { PENDING_RELABEL: affectedRelationIds.length, PENDING_TIE: pendingTieCount },
         dedupKeyChanges: [],
       };
     },
 
     /**
+     * 终态图示/角色硬校验（T10，S9）：`DiagramConsistencyChecker.check(stage:'F4')`。
+     * 端口只返回 `{report, layoutJson}`，由调用方（adjudication）判定失败 → 422 + `data = report`。
+     *
+     * @param {object} tx 调用方事务
+     * @param {{uniqueRelationSetId:number, uniquePropositionSetId:number, adjudicationId?:number,
+     *   declareNoRelation?:boolean, noRelationReason?:string|null}} cmd
+     * @returns {Promise<{report:object, layoutJson:object}>}
+     */
+    async validateRelationSetDiagram(tx, cmd) {
+      const relationSet = await finalSetRepo.findRelationSetById(tx, cmd.uniqueRelationSetId);
+      if (!relationSet) {
+        throw new DomainError(404, 'NOT_FOUND_UNIQUE_SET', { uniqueRelationSetId: cmd.uniqueRelationSetId });
+      }
+      return checkDiagram(tx, {
+        uniqueRelationSetId: cmd.uniqueRelationSetId,
+        uniquePropositionSetId: cmd.uniquePropositionSetId || relationSet.uniquePropositionSetId,
+        adjudicationId: cmd.adjudicationId,
+        declareNoRelation: cmd.declareNoRelation === true,
+        noRelationReason: cmd.noRelationReason,
+      });
+    },
+
+    /**
      * 装配快照源（SnapshotSource 9 字段，含 frozenBy；diagramHash 进 snapshot_json 并作 content_hash 输入）。
-     * 终态布局由调用方/服务写入 diagram_layouts(owner_type='UNIQUE_RELATION_SET')。
+     * 装配时把终态布局写入 `diagram_layouts(owner_type='UNIQUE_RELATION_SET', owner_id=uniqueRelationSetId)`。
      */
     async buildFinalSnapshotSource(tx, ctx) {
-      const { DiagramConsistencyChecker } = deps.domain.diagram;
       const relationSet = await finalSetRepo.findRelationSetById(tx, ctx.uniqueRelationSetId);
       if (!relationSet) {
         throw new DomainError(404, 'NOT_FOUND_UNIQUE_SET', { uniqueRelationSetId: ctx.uniqueRelationSetId });
       }
-      const relations = await finalSetRepo.listUniqueRelations(tx, ctx.uniqueRelationSetId);
-      const propositions = await finalSetRepo.listUniquePropositions(tx, relationSet.uniquePropositionSetId);
-      const layout = await diagramLayoutRepo.findByOwner(tx, 'UNIQUE_RELATION_SET', ctx.uniqueRelationSetId);
-
-      const report = DiagramConsistencyChecker.check({
-        propositions: propositions.map((p) => ({ propCode: p.propCode })),
-        relations: relations.map((r) => ({
-          relCode: r.relCode,
-          typeCode: r.typeCode,
-          endpoints: r.endpoints.map((ep) => ({
-            kind: ep.endpointType,
-            ref: ep.endpointType === 'PROPOSITION' ? `u${ep.uniquePropositionId}` : `r${ep.childUniqueRelationId}`,
-          })),
-        })),
-        layout: layout ? layout.layoutJson : null,
-        stage: 'F4',
+      const { report, layoutJson } = await checkDiagram(tx, {
+        uniqueRelationSetId: ctx.uniqueRelationSetId,
+        uniquePropositionSetId: relationSet.uniquePropositionSetId,
+        adjudicationId: ctx.adjudicationId,
         declareNoRelation: relationSet.declareNoRelation,
         noRelationReason: relationSet.noRelationReason,
       });
+      const relations = await finalSetRepo.listUniqueRelations(tx, ctx.uniqueRelationSetId);
+      const propositions = await finalSetRepo.listUniquePropositions(tx, relationSet.uniquePropositionSetId);
+
+      // 终态布局落库（已存在则不覆盖；草稿布局仅用于工作台）
+      const existingFinalLayout = await diagramLayoutRepo.findByOwner(tx, 'UNIQUE_RELATION_SET', ctx.uniqueRelationSetId);
+      if (!existingFinalLayout) {
+        await diagramLayoutRepo.upsert(tx, {
+          ownerType: 'UNIQUE_RELATION_SET',
+          ownerId: ctx.uniqueRelationSetId,
+          layoutJson,
+          renderedJson: {
+            consistent: report.consistent,
+            propositionNodeCount: report.propositionNodeCount,
+            relationNodeCount: report.relationNodeCount,
+            edgeCount: report.edgeCount,
+            isolated: report.isolated,
+            failedChecks: report.failedChecks,
+            checks: report.checks,
+          },
+          diagramHash: report.diagramHash,
+          updatedBy: ctx.frozenBy === undefined ? null : ctx.frozenBy,
+        });
+      }
 
       const snapshotJson = {
         taskId: ctx.taskId,
@@ -2175,10 +2445,11 @@ function createAnnotationResultPort(deps = {}) {
         noRelationReason: relationSet.noRelationReason,
         propositions,
         relations,
-        layout: layout ? layout.layoutJson : null,
+        layout: layoutJson,
         diagramHash: report.diagramHash,
         checks: report.checks,
         failedChecks: report.failedChecks,
+        roleGraph: report.roleGraph,
       };
       const contentHash = crypto
         .createHash('sha256')
@@ -2199,20 +2470,58 @@ function createAnnotationResultPort(deps = {}) {
     },
 
     /**
-     * 关系裁定中的条目补救（RESOLVE_RELABEL 清零 / REJECT 置位）。
-     * 注：个人 relations 行按 relationId 更新状态的最小实现；P3 完善 dedup_key 重算。
+     * 关系裁定中的条目补救（RESOLVE_RELABEL 清零 / ADOPT 采纳 / REJECT 置位）：
+     * 按 `targetKey`（个人关系 `dedup_key`）定位本轮已提交关系版本中的 `relations` 行，更新
+     * `status` / `status_reason` / `dedup_key`（T10）。
+     *
+     * - `RESOLVE_RELABEL` / `ADOPT` / `AUTO_PASS` / `EXPERT_RESOLVED` → `ACTIVE`（清零待重标/待裁）；
+     *   若 item.valueJson 提供 `relation`/`dedupKey`，重算并写 `dedup_key`；
+     * - `REJECT` → `REJECTED`（`active_dedup_key` 生成列随之置空）。
+     *
+     * @param {object} tx 调用方事务
+     * @param {{taskDocumentId:number, adjudicationId?:number, roundNo?:number, items:Array<object>}} cmd
+     * @returns {Promise<{resolvedTargetKeys:string[], rejectedTargetKeys:string[], updatedRelationIds:number[]}>}
      */
     async applyRelationRemediation(tx, cmd) {
       const items = Array.isArray(cmd.items) ? cmd.items : [];
       const resolvedTargetKeys = [];
       const rejectedTargetKeys = [];
+      const updatedRelationIds = [];
+
+      const decisionsByKey = new Map();
       for (const item of items) {
         if (!item || !item.targetKey) continue;
-        if (item.action === 'RESOLVE_RELABEL' || item.action === 'ADOPT') resolvedTargetKeys.push(item.targetKey);
-        if (item.action === 'REJECT') rejectedTargetKeys.push(item.targetKey);
+        const key = String(item.targetKey);
+        if (item.action === 'RESOLVE_RELABEL' || item.action === 'ADOPT' || item.action === 'AUTO_PASS' || item.action === 'EXPERT_RESOLVED') {
+          if (!resolvedTargetKeys.includes(key)) resolvedTargetKeys.push(key);
+          decisionsByKey.set(key, { status: 'ACTIVE', statusReason: null, item });
+        } else if (item.action === 'REJECT') {
+          if (!rejectedTargetKeys.includes(key)) rejectedTargetKeys.push(key);
+          decisionsByKey.set(key, { status: 'REJECTED', statusReason: item.reason || 'REJECTED_BY_ADJUDICATOR', item });
+        }
       }
-      void tx;
-      return { resolvedTargetKeys, rejectedTargetKeys, updatedRelationIds: [] };
+      if (decisionsByKey.size === 0 || !annotationVersionRepo || !relationRepo) {
+        return { resolvedTargetKeys, rejectedTargetKeys, updatedRelationIds };
+      }
+
+      const roundNo = cmd.roundNo || 1;
+      const latest = await annotationVersionRepo.listLatestPerAnnotator(tx, cmd.taskDocumentId, roundNo, 'RELATION');
+      for (const row of latest) {
+        if (row.status !== 'SUBMITTED') continue;
+        const versionRelations = await relationRepo.listByVersion(tx, row.versionId);
+        for (const rel of versionRelations) {
+          const decision = decisionsByKey.get(String(rel.dedupKey));
+          if (!decision) continue;
+          const patch = { status: decision.status, statusReason: decision.statusReason };
+          if (decision.status === 'ACTIVE') {
+            const newKey = recomputeRemediationDedupKey(decision.item, rel);
+            if (newKey) patch.dedupKey = newKey;
+          }
+          await relationRepo.updateRemediation(tx, rel.id, patch);
+          if (!updatedRelationIds.includes(rel.id)) updatedRelationIds.push(rel.id);
+        }
+      }
+      return { resolvedTargetKeys, rejectedTargetKeys, updatedRelationIds };
     },
 
     /**

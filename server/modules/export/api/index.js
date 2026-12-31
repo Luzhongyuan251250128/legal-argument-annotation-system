@@ -6,39 +6,103 @@
  * 分层约束（ADR-02 / spec §1.2）：只取参、鉴权中间件、调本模块 service、
  * 用 kernel/http `send(res, resultOrError, req.traceId)` 映射；**不写 SQL、不开事务、不判业务**。
  *
- * 计划端点（设计表 6-1/6-3，spec §2.2/§3.4；P3 T11 落地）：
+ * 端点（设计表 6-1/6-3，spec §2.2/§3.4；P3 T11）：
  *   POST /tasks/:taskId/exports
  *   GET  /tasks/:taskId/exports
  *   GET  /exports/:exportId/download            （受控下载，审计 RESULT_VIEW / export.download）
  *   GET  /tasks/:taskId/documents/:documentId/result
  *
  * 旧接口过渡（spec §2.3 第 10 行，由 T3 统一 410 handler 在 server/routes/exports.js 承接）：
- *   `POST /exports` → 410 GONE_USE_TASK_EXPORT_API（**P3 与 T11 新导出端点同批启用**，
- *   `replacementEndpoints` = 上述前 3 条）；同批移除 `server/app.js` 的 `/exports` 静态目录，
- *   此后 `GET /exports/*` 走 kernel `notFoundHandler`。
- *   注：受控下载 handler 需在移除静态目录前就绪，避免下载空窗。
- *
- * 请求处理顺序（spec §2.1）：鉴权 401 → 权限预检 403（账号级 assertCanExport）→ 幂等键格式 422
- *   → 事务/锁 → 权限复检 403 → 幂等查找 → 状态 409 → 落库/审计 → 提交。
+ *   `POST /exports` → 410 GONE_USE_TASK_EXPORT_API（批次 `exports` 启用；默认空批次可回退）。
+ *   `/exports` 静态目录已在 P3 从 app.js 移除；`GET /exports/*` 未命中时走 kernel `notFoundHandler`。
  */
 
 /**
- * 构造 export 模块路由（T11 逐条挂接端点；P1 T1 仅返回空 Router，避免与旧 routes/exports.js
- * 及静态 `/exports` 目录冲突）。
+ * 构造 export 模块路由。
  *
- * @param {object} [deps] T11 落地时取用 `{ exportService, resultQueryService, send }`
+ * @param {object} deps `{ exportService, resultQueryService, send }`
  * @returns {Array<{path: string, router: object}>}
  */
 function createExportRouters(deps = {}) {
-  void deps; // 骨架期占位：T11 落地时使用
-  // 延迟 require：保证 P1 骨架在未安装 node_modules 时也能被 require（T1 完成标准）。
+  const { exportService, resultQueryService, send } = deps;
+  if (!exportService) throw new TypeError('createExportRouters requires exportService');
+  if (!resultQueryService) throw new TypeError('createExportRouters requires resultQueryService');
+  if (typeof send !== 'function') throw new TypeError('createExportRouters requires send');
+
   const express = require('express');
   const tasksRouter = express.Router();
   const exportsRouter = express.Router();
 
-  // T11 在 tasksRouter / exportsRouter 上注册上述端点；
-  // 所有 handler 结构固定：取参 → 调 service → send(res, result, req.traceId)
-  //（download 成功分支由 api 层按 ExportDownloadVO 回写文件流，失败分支仍走 send）。
+  const operatorOf = (req) => ({
+    userId: req.user && req.user.id !== undefined ? Number(req.user.id) : null,
+    traceId: typeof req.traceId === 'string' ? req.traceId : '',
+    ip: req.ip === undefined ? null : req.ip,
+  });
+
+  const respond = (res, req, promise) =>
+    Promise.resolve(promise).then(
+      (result) => send(res, result, req.traceId),
+      (err) => send(res, err, req.traceId),
+    );
+
+  /** 取 Idempotency-Key 头并合入 body（导出提交必填）。 */
+  const withIdempotencyKey = (req) => {
+    const body = { ...(req.body || {}) };
+    const header = req.headers['idempotency-key'];
+    if (typeof header === 'string' && header !== '' && body.idempotencyKey === undefined) {
+      body.idempotencyKey = header;
+    }
+    return body;
+  };
+
+  // POST /tasks/:taskId/exports —— 任务级导出
+  tasksRouter.post('/:taskId/exports', (req, res) =>
+    respond(
+      res,
+      req,
+      exportService.export(Number(req.params.taskId), operatorOf(req), withIdempotencyKey(req)),
+    ),
+  );
+
+  // GET /tasks/:taskId/exports —— 导出记录列表
+  tasksRouter.get('/:taskId/exports', (req, res) =>
+    respond(res, req, exportService.listExports(Number(req.params.taskId), operatorOf(req))),
+  );
+
+  // GET /tasks/:taskId/documents/:documentId/result —— 只读最终结果
+  tasksRouter.get('/:taskId/documents/:documentId/result', (req, res) =>
+    respond(
+      res,
+      req,
+      resultQueryService.getFinalResult(
+        Number(req.params.taskId),
+        Number(req.params.documentId),
+        operatorOf(req),
+      ),
+    ),
+  );
+
+  // GET /exports/:exportId/download —— 受控下载（成功分支流式回写文件）
+  exportsRouter.get('/:exportId/download', (req, res) => {
+    const resultPromise = Promise.resolve(exportService.download(Number(req.params.exportId), operatorOf(req)));
+    return resultPromise.then(
+      (result) => {
+        if (result && result.ok === true && result.data && result.data.filePath) {
+          if (typeof res.setHeader === 'function') {
+            res.setHeader('Content-Type', result.data.contentType || 'application/octet-stream');
+            res.setHeader(
+              'Content-Disposition',
+              `attachment; filename*=UTF-8''${encodeURIComponent(result.data.filename || 'export')}`,
+            );
+            res.setHeader('X-Trace-Id', result.traceId || req.traceId || '');
+          }
+          return res.sendFile(result.data.filePath);
+        }
+        return send(res, result, req.traceId);
+      },
+      (err) => send(res, err, req.traceId),
+    );
+  });
 
   return [
     { path: '/tasks', router: tasksRouter },

@@ -33,6 +33,8 @@ const RELATION_ITEM_ACTIONS = Object.freeze([
   'REJECT',
   'AUTO_PASS',
   'RESOLVE_RELABEL',
+  'EXPERT_REF',
+  'EXPERT_RESOLVED',
 ]);
 
 /** 命题裁定可读/可写文书态。 */
@@ -121,7 +123,9 @@ function createAdjudicationService(deps = {}) {
     annotationResultPort,
     adjudicationRepo,
     adjudicationItemRepo,
+    expertReferralRepo,
     pendingBlockChecker,
+    domain,
   } = deps;
   if (!http) throw new TypeError('createAdjudicationService requires kernel http helpers');
   if (!adjudicationRepo || !adjudicationItemRepo) {
@@ -468,6 +472,86 @@ function createAdjudicationService(deps = {}) {
     return { adjudication, items };
   }
 
+  /* ---------------------------- T10：专家超时挂起 / granularityHint ---------------------------- */
+
+  /**
+   * 专家争议超时只置 SUSPENDED（不自动流转、不清零争议；PENDING → SUSPENDED）。
+   * 惰性判定：在提交关系裁定与专家争议写操作前执行。
+   * @param {object} tx
+   * @param {number} taskDocumentId
+   * @param {Date} [now]
+   * @returns {Promise<number[]>} 被置为 SUSPENDED 的 referralId
+   */
+  async function suspendOverdueReferrals(tx, taskDocumentId, now) {
+    if (!expertReferralRepo) return [];
+    const at = now instanceof Date ? now : new Date();
+    const rows = await expertReferralRepo.listByDocument(tx, taskDocumentId);
+    const suspended = [];
+    for (const row of rows) {
+      if (row.status !== 'PENDING') continue;
+      if (!row.deadlineAt) continue;
+      const deadline = row.deadlineAt instanceof Date ? row.deadlineAt : new Date(row.deadlineAt);
+      if (Number.isNaN(deadline.getTime()) || deadline.getTime() >= at.getTime()) continue;
+      const affected = await expertReferralRepo.updateStatus(tx, row.id, 'PENDING', { status: 'SUSPENDED' });
+      if (affected > 0) suspended.push(row.id);
+    }
+    return suspended;
+  }
+
+  /** 命题结构差异度（domain/granularity；只提示不阻断，blocking 恒 false）。 */
+  async function computePropositionHint(conn, taskDocumentId, roundNo) {
+    if (!domain || !domain.granularity || !annotationReadPort) return null;
+    const candidates = await annotationReadPort.listPropositionCandidates(conn, taskDocumentId, roundNo);
+    const byVersion = new Map();
+    for (const cand of candidates) {
+      const versionId = Number(cand.versionId);
+      if (!byVersion.has(versionId)) byVersion.set(versionId, { versionId, annotations: [] });
+      byVersion.get(versionId).annotations.push({
+        start: Number(cand.start),
+        end: Number(cand.end),
+        primaryTypeId: cand.primaryTypeId === undefined ? null : cand.primaryTypeId,
+        secondaryTypeId: cand.secondaryTypeId === undefined ? null : cand.secondaryTypeId,
+      });
+    }
+    const versions = [...byVersion.values()].sort((a, b) => a.versionId - b.versionId);
+    if (versions.length === 0) return null;
+    return domain.granularity.computePropositionGranularity({ versions });
+  }
+
+  /** 关系结构差异度（domain/granularity；只提示不阻断）。 */
+  async function computeRelationHint(conn, taskDocumentId, roundNo, uniquePropositionSet) {
+    if (!domain || !domain.granularity) return null;
+    const versionsRows = await annotationQueryPort.listSubmittedRelationVersions(conn, taskDocumentId, roundNo);
+    const propCodeById = new Map(
+      ((uniquePropositionSet && uniquePropositionSet.propositions) || []).map((prop) => [Number(prop.id), prop.propCode]),
+    );
+    const versions = [];
+    for (const version of versionsRows) {
+      const relations = version.relations || [];
+      const relCodeById = new Map(relations.map((rel) => [Number(rel.id), rel.relCode]));
+      versions.push({
+        versionId: Number(version.versionId),
+        relations: relations.map((rel) => ({
+          typeCode: rel.typeCode,
+          endpoints: (rel.endpoints || [])
+            .slice()
+            .sort((a, b) => Number(a.ordinal) - Number(b.ordinal))
+            .map((ep) => {
+              if (ep.endpointType === 'RELATION') {
+                return { kind: 'RELATION', ref: relCodeById.get(Number(ep.childRelationId)) || '' };
+              }
+              return { kind: 'PROPOSITION', ref: propCodeById.get(Number(ep.propositionId)) || '' };
+            }),
+        })),
+      });
+    }
+    if (versions.length === 0) return null;
+    return domain.granularity.computeRelationStructureGranularity({
+      versions,
+      baselinePropSetId: uniquePropositionSet ? uniquePropositionSet.id : undefined,
+    });
+  }
+
   return {
     /* ---------------- 命题裁定（T9，UC-11） ---------------- */
 
@@ -499,6 +583,10 @@ function createAdjudicationService(deps = {}) {
       const columns = await buildPropositionColumns(pool, docCtx.taskDocumentId, docCtx.currentRound);
       const uniquePropositionSet = await annotationQueryPort.getFormedPropositionSet(pool, docCtx.taskDocumentId);
       const draft = await loadDraft(pool, docCtx.taskDocumentId, 'PROPOSITION', docCtx.currentRound);
+      const includeGranularityHint = !!(opts && opts.includeGranularityHint);
+      const granularityHint = includeGranularityHint
+        ? await computePropositionHint(pool, docCtx.taskDocumentId, docCtx.currentRound)
+        : null;
 
       return ServiceResult.ok(
         {
@@ -528,7 +616,8 @@ function createAdjudicationService(deps = {}) {
             version: draft.adjudication ? draft.adjudication.version : 0,
             items: draft.items,
           },
-          includeGranularityHint: !!(opts && opts.includeGranularityHint),
+          includeGranularityHint,
+          granularityHint,
         },
         op.traceId,
       );
@@ -625,14 +714,21 @@ function createAdjudicationService(deps = {}) {
             });
             version = 1;
           } else {
-            if (adjudication.status !== 'DRAFT') {
+            if (adjudication.status !== 'DRAFT' && adjudication.status !== 'SUSPENDED') {
               throw new DomainError(409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED', {
                 adjudicationStatus: adjudication.status,
               });
             }
-            const affected = await adjudicationRepo.updateDraftOptimistic(tx, adjudication.id, baseVersion, {
-              basedOnVersionIds,
-            });
+            // E05 重开后裁定草稿置 SUSPENDED；E06 重锁回待命题裁定后裁定人续存草稿：SUSPENDED → DRAFT
+            // （草稿条目保留，basedOnVersionIds 指纹按新的 FROZEN 版本集合刷新）
+            const affected =
+              adjudication.status === 'SUSPENDED'
+                ? await adjudicationRepo.resumeSuspendedDraft(tx, adjudication.id, baseVersion, {
+                    basedOnVersionIds,
+                  })
+                : await adjudicationRepo.updateDraftOptimistic(tx, adjudication.id, baseVersion, {
+                    basedOnVersionIds,
+                  });
             if (affected === 0) {
               throw new DomainError(409, 'CONFLICT_VERSION_STALE', {
                 expected: baseVersion,
@@ -1032,6 +1128,10 @@ function createAdjudicationService(deps = {}) {
         ? await pendingBlockChecker.collect(pool, docCtx.taskDocumentId, docCtx.currentRound)
         : [];
       const pendingRemap = await annotationQueryPort.listPendingRemap(pool, uniquePropositionSet.id);
+      const includeGranularityHint = !!(opts && opts.includeGranularityHint);
+      const granularityHint = includeGranularityHint
+        ? await computeRelationHint(pool, docCtx.taskDocumentId, docCtx.currentRound, uniquePropositionSet)
+        : null;
 
       let snapshotId = null;
       let adjudicatedAt = null;
@@ -1076,7 +1176,8 @@ function createAdjudicationService(deps = {}) {
           },
           snapshotId,
           adjudicatedAt,
-          includeGranularityHint: !!(opts && opts.includeGranularityHint),
+          includeGranularityHint,
+          granularityHint,
         },
         op.traceId,
       );
@@ -1208,6 +1309,7 @@ function createAdjudicationService(deps = {}) {
             await annotationResultPort.applyRelationRemediation(tx, {
               taskDocumentId: docCtx.taskDocumentId,
               adjudicationId,
+              roundNo: docCtx.currentRound,
               items,
             });
           }
@@ -1359,11 +1461,22 @@ function createAdjudicationService(deps = {}) {
           const basedOnVersionIds = assertBasedOnVersionIds(input.basedOnVersionIds, currentIds);
 
           // 阻断集合（PENDING_RELABEL / PENDING_TIE / PENDING_EXPERT）→ 409 CONFLICT_PENDING_ITEMS（审计 REJECTED）
+          // T10：超时未回填的专家争议先惰性置 SUSPENDED（仍阻断，不自动流转）
+          await suspendOverdueReferrals(tx, docCtx.taskDocumentId);
           const blockingItems = pendingBlockChecker
             ? await pendingBlockChecker.collect(tx, docCtx.taskDocumentId, docCtx.currentRound)
             : [];
           if (blockingItems.length > 0) {
-            throw new DomainError(409, 'CONFLICT_PENDING_ITEMS', { blockingItems });
+            const remapRows = await annotationQueryPort.listPendingRemap(tx, uniquePropositionSet.id);
+            throw new DomainError(409, 'CONFLICT_PENDING_ITEMS', {
+              blockingItems,
+              warnings: remapRows.map((row) => ({
+                kind: 'PENDING_REMAP',
+                mappingId: row.id,
+                uniquePropositionId: row.uniquePropositionId,
+                personalPropositionId: row.personalPropositionId,
+              })),
+            });
           }
 
           const candidates = await loadRelationCandidates(tx, docCtx.taskDocumentId, docCtx.currentRound);
@@ -1392,17 +1505,8 @@ function createAdjudicationService(deps = {}) {
               ],
             });
           }
-          if (!declareNoRelation && items.length === 0) {
-            throw new DomainError(422, 'VALIDATION_EMPTY_RELATION_NOT_DECLARED', {
-              issues: [
-                {
-                  bizCode: 'VALIDATION_EMPTY_RELATION_NOT_DECLARED',
-                  field: 'declareNoRelation',
-                  detail: '无关系时必须显式声明 declareNoRelation=true 并给出 ≥10 字理由',
-                },
-              ],
-            });
-          }
+          // 空关系未声明（declareNoRelation=false）不在此处提前拒绝：由 S9 图示一致性校验
+          // 返回 DiagramCheckReport（bizCode VALIDATION_EMPTY_RELATION_NOT_DECLARED，TC-UC12-05a）。
 
           const guidelineInfo = await loadGuideline(tx, docCtx.guidelineVersionId);
           const committed = await annotationResultPort.commitUniqueRelationSet(tx, {
@@ -1419,6 +1523,20 @@ function createAdjudicationService(deps = {}) {
             guideline: guidelineInfo.guideline,
             roundNo: docCtx.currentRound,
           });
+
+          // S9：图示/角色硬校验（F4）失败 → 422 + data = DiagramCheckReport，事务整体回滚
+          if (typeof annotationResultPort.validateRelationSetDiagram === 'function') {
+            const diagram = await annotationResultPort.validateRelationSetDiagram(tx, {
+              uniqueRelationSetId: committed.uniqueRelationSetId,
+              uniquePropositionSetId: uniquePropositionSet.id,
+              adjudicationId: adjudication.id,
+              declareNoRelation,
+              noRelationReason: reason === '' ? null : reason,
+            });
+            if (diagram && diagram.report && diagram.report.consistent === false) {
+              throw new DomainError(422, diagram.report.bizCode || 'VALIDATION_DIAGRAM_INCONSISTENT', diagram.report);
+            }
+          }
 
           const adjudicatedAt = new Date();
           await adjudicationRepo.markSubmitted(tx, {
@@ -1731,6 +1849,7 @@ function createExpertReferralService(deps = {}) {
     auditService,
     taskDocumentQueryPort,
     adjudicationRepo,
+    adjudicationItemRepo,
     expertReferralRepo,
   } = deps;
   if (!http) throw new TypeError('createExpertReferralService requires kernel http helpers');
@@ -1738,6 +1857,16 @@ function createExpertReferralService(deps = {}) {
     throw new TypeError('createExpertReferralService requires adjudication repos');
   }
   const { ServiceResult, DomainError } = http;
+
+  /** 专家争议占位条目的理由（DB CHECK 要求非 AUTO_PASS 理由去空白 ≥10 字）。 */
+  function referralItemReason(...parts) {
+    const text = parts
+      .filter((p) => typeof p === 'string' && p.trim() !== '')
+      .map((p) => p.trim())
+      .join(' — ');
+    const base = text === '' ? '专家争议记录（自动生成条目）' : `${text}（专家争议条目）`;
+    return base.slice(0, 500);
+  }
 
   async function deniedFromPrecheck(pre, op, ctx = {}) {
     if (pre.httpStatus === 403 || pre.httpStatus === 401) {
@@ -1805,6 +1934,13 @@ function createExpertReferralService(deps = {}) {
             inTx: true,
           });
           const taskDocumentId = locked.id;
+          // T10：任务专家裁决开关关闭 → 409 CONFLICT_EXPERT_REFERRAL_DISABLED（不写任何数据）
+          if (typeof taskDocumentQueryPort.getTask === 'function') {
+            const task = await taskDocumentQueryPort.getTask(tx, taskId);
+            if (!task || task.expertReferralEnabled !== true) {
+              throw new DomainError(409, 'CONFLICT_EXPERT_REFERRAL_DISABLED', { taskId });
+            }
+          }
           const adjudication = await adjudicationRepo.findByRound(tx, taskDocumentId, 'RELATION', locked.currentRound);
           if (!adjudication) {
             throw new DomainError(409, 'CONFLICT_DRAFT_NOT_FOUND', { detail: '尚无关系裁定草稿' });
@@ -1832,6 +1968,17 @@ function createExpertReferralService(deps = {}) {
               createdBy: op.userId,
             });
             referral = await expertReferralRepo.findById(tx, referralId);
+            if (adjudicationItemRepo && typeof adjudicationItemRepo.upsertReferralItem === 'function') {
+              await adjudicationItemRepo.upsertReferralItem(tx, {
+                adjudicationId: adjudication.id,
+                itemType: 'RELATION',
+                targetKey: input.targetKey,
+                action: 'EXPERT_REF',
+                expertReferralId: referralId,
+                reason: referralItemReason(input.disputePoint, input.question),
+                createdBy: op.userId,
+              });
+            }
           } else if (opKind === 'BACKFILL') {
             const referralId = Number(input.referralId);
             const existing = await expertReferralRepo.findById(tx, referralId);
@@ -1855,6 +2002,17 @@ function createExpertReferralService(deps = {}) {
             });
             if (affected === 0) throw new DomainError(409, 'CONFLICT_REFERRAL_STATE', { referralId });
             referral = await expertReferralRepo.findById(tx, referralId);
+            if (adjudicationItemRepo && typeof adjudicationItemRepo.upsertReferralItem === 'function') {
+              await adjudicationItemRepo.upsertReferralItem(tx, {
+                adjudicationId: adjudication.id,
+                itemType: 'RELATION',
+                targetKey: existing.targetKey,
+                action: 'EXPERT_RESOLVED',
+                expertReferralId: referralId,
+                reason: referralItemReason(input.conclusion),
+                createdBy: op.userId,
+              });
+            }
           } else if (opKind === 'WITHDRAW') {
             const referralId = Number(input.referralId);
             const existing = await expertReferralRepo.findById(tx, referralId);
@@ -1957,18 +2115,34 @@ function createPendingBlockChecker(deps = {}) {
      */
     async collect(conn, taskDocumentId, roundNo) {
       const pending = await annotationReadPort.collectPendingRelations(conn, taskDocumentId, roundNo);
-      const items = pending.map((row) => ({
-        kind: row.status === 'PENDING_TIE' ? 'PENDING_TIE' : 'PENDING_RELABEL',
-        targetKey: row.targetKey,
-        relationIds: [row.relationId],
-        versionIds: [row.versionId],
-        status: row.status,
-        reason: row.reason,
-      }));
+      const items = [];
+      // 同一 (kind, targetKey) 归并为一个阻断项（relationIds 聚合；TC-UC12-06 多版本同 dedupKey）
+      const byKey = new Map();
+      for (const row of pending) {
+        const kind = row.status === 'PENDING_TIE' ? 'PENDING_TIE' : 'PENDING_RELABEL';
+        const targetKey = row.targetKey === undefined || row.targetKey === null ? '' : String(row.targetKey);
+        const groupKey = `${kind}\u0000${targetKey}`;
+        let item = byKey.get(groupKey);
+        if (!item) {
+          item = {
+            kind,
+            targetKey,
+            relationIds: [],
+            versionIds: [],
+            status: row.status,
+            reason: row.reason,
+          };
+          byKey.set(groupKey, item);
+          items.push(item);
+        }
+        if (!item.relationIds.includes(Number(row.relationId))) item.relationIds.push(Number(row.relationId));
+        if (!item.versionIds.includes(Number(row.versionId))) item.versionIds.push(Number(row.versionId));
+      }
       if (expertReferralRepo) {
         const referrals = await expertReferralRepo.listByDocument(conn, taskDocumentId, roundNo);
         for (const referral of referrals) {
-          if (referral.status === 'PENDING') {
+          // PENDING 与 SUSPENDED（超时挂起只置状态、仍阻断提交，TC-UC12-10b）
+          if (referral.status === 'PENDING' || referral.status === 'SUSPENDED') {
             items.push({
               kind: 'PENDING_EXPERT',
               targetKey: referral.targetKey,

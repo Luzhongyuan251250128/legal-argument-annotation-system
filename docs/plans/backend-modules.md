@@ -163,3 +163,39 @@
 - **R-07 锁与并发**：只在单文书事务内 `SELECT … FOR UPDATE task_documents`，避免跨文书长事务；幂等并发依赖唯一索引冲突后回读；`task_documents.version` 由成员变更与提交递增。
 - **R-08 切库时序**：`DB_NAME` 切 `argument_annotator_v2` 不得早于 backend P2 模块路由切换与旧 `audit_logs`/deactivate/reset 改造；P1 运行期仍连旧库 `argument_annotator`（只读）；P2 入口与 db `checks_p2.sql` 联合验证；否则旧路由在 v2 上 500（缺旧列/旧表）。
 - **R-09 测试数据安全与凭据**：联调用 `argument_annotator_v2_test` 与 `database/fixtures/` 固定 id，不碰旧库 `argument_annotator`（P1 运行期只读除外），不连接生产库；qa 在 require `server/app.js` 前注入 `DB_NAME=TEST_DB_NAME` 与 `JWT_SECRET`；凭据缺失按 qa QA-Q3⑥ 暂停并记 GAPS，不用 skip 充通过。
+
+## 7. P3 交付记录（2026-12-31，T10 收尾 / T11 / T12 / T15 P3）
+
+- **T10 收尾**：`submitRelationAdjudication` F4 图示/角色硬校验（`AnnotationResultPort.validateRelationSetDiagram` →
+  `DomainError(422, report.bizCode, report)`，`data=DiagramCheckReport`）；`buildFinalSnapshotSource` 终态端点映射修正 + 终态布局
+  `UNIQUE_RELATION_SET` upsert；`applyRelationRemediation` 更新 `relations.status/status_reason/dedup_key`；
+  `reviseUniquePropositionSet` 置相关个人关系 `PENDING_RELABEL` 并返回 `affectedRelationIds/affectedTargetKeys/pending/dedupKeyChanges`；
+  两个 workspace 的 `granularityHint` 接入 `domain/granularity`（`blocking:false`）；`ExpertReferralService` 专家开关 409
+  `CONFLICT_EXPERT_REFERRAL_DISABLED`、超时惰性置 `SUSPENDED`（仍阻断，`PendingBlockChecker` 归并 `relationIds[]` 并纳入 SUSPENDED）、
+  `adjudication_items(EXPERT_REF/EXPERT_RESOLVED)`；`validateItems`/`commitUniqueRelationSet` 接受 `EXPERT_RESOLVED`。
+- **T11 导出与结果**：`ExportService`（export/listExports/download）与 `ResultQueryService.getFinalResult`、`ExportRepo`（仅 INSERT/SELECT）
+  与 4 个端点落地；只读快照、任务级 `manifest_json.snapshot_ids[]`、`guideline_version_id`+文本、`EXPORT` 幂等（scope EXPORT/scopeKey taskId）、
+  `EXPORT/export.create` 与 `RESULT_VIEW/export.download|result.view` 审计、409 `CONFLICT_EXPORT_TASK_NOT_READY`
+  （`data.notReadyDocumentIds`）、403 `FORBIDDEN_CANNOT_EXPORT`；`app.js` 移除 `/exports` 静态目录；
+  `.env.example` 更新为 P3 建议值（P2 四批 + `exports,annotations-read`）。
+- **T12 收尾**：删除 `utils/finalVersion.js`、`routes/adjudications.js`、`utils/response.js`；旧 tasks/annotations/exports 路由清为 410 gate 壳
+  （未启用批次落 kernel 404）；保留路由与 `/health` 切 kernel 统一信封；`admin.js` 经 `PermissionService.assertGuideAdmin` 统一 403
+  `FORBIDDEN_NOT_GUIDE_ADMIN` + `ACCESS_DENIED` 审计并删除旧 `audit_logs` 列回退；`middleware/auth.js` 401
+  `AUTH_REQUIRED/AUTH_EXPIRED/ACCOUNT_DISABLED`；`grep "UPDATE tasks\|UPDATE task_documents" server/` 仅命中 task 模块
+  （`workflowRepo.js` 状态写入 + `repo/index.js` 非状态更新），`server/modules/**/api` 0 SQL。
+- **T15 P3**：container 装配已覆盖 export/snapshot/diagram/result 依赖（`snapshotService`、`taskDocumentQueryPort`、`guideQueryPort`、
+  `annotationQueryPort`、`auditService`、`txKernel`），`createApp({pool|container})` 可注入测试 deps。
+- **验证**：`test:unit` 146 pass、`test:integration` 38 pass、`test:e2e` 11 pass、`test:contract` 36/38（2 项为 P3 预期变化：
+  `POST /tasks/:id/adjudicate` 现 404、`.env.example` P3 批次值；待 qa 更新断言）、`lint` 0 error / 32 warn、
+  `depcruise` 0 error / 0 warn / 1 info；P3 场景自检见 spec §9.4。
+
+### 7.1 P3 收尾修复（2026-12-31，GAP-024 / GAP-025）
+
+- **GAP-024**：`PROPOSITION_EDITABLE_STATES` 增加 `PROP_ADJ_SUSPENDED`（重开后标注人可存草稿，不触发 E02）；
+  `finalizePropositionVersion` 在 `PROP_ADJ_SUSPENDED` 下 apply `PROPOSITION_FINALIZE_RELOCKED`（E06，全员 FROZEN 回
+  `PENDING_PROPOSITION_ADJUDICATION`，否则保持挂起）；补 `adjudicationRepo.resumeSuspendedDraft` 使 E06 后裁定人续存草稿
+  `SUSPENDED→DRAFT`（乐观锁/草稿保留/指纹刷新），续裁可提交（E07）。审计/幂等/守卫口径见 spec §9.5。
+- **GAP-025**：`commitUniqueRelationSet` 候选端点 `id→propCode` 映射支持按关系行基线命题集回退（跨修订 `propCode` 稳定），
+  修订后 ADOPT-only/AUTO_PASS-only 可解析终态关系并落到新基线集端点。
+- **验证（qa P3 测试工作区）**：`test:unit` 146 pass、`test:integration` 43 pass、`test:e2e` 41 pass、`test:contract` 51 pass；
+  `lint` 0 errors / 33 warnings；`depcruise` 0 errors / 0 warnings / 1 info。

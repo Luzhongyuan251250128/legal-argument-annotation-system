@@ -65,7 +65,7 @@ function createTaskModule(deps = {}) {
   };
 
   const workflowPort = createWorkflowPort({ ...deps, ...repos });
-  const taskDocumentQueryPort = createTaskDocumentQueryPort({ ...deps, taskDocumentRepo, documentRepo });
+  const taskDocumentQueryPort = createTaskDocumentQueryPort({ ...deps, taskDocumentRepo, taskRepo, documentRepo });
   const taskAccessPort = createTaskAccessPort({ ...deps, taskRepo, taskDocumentRepo, taskMemberRepo });
   const assignmentPolicy = createAssignmentPolicy({ ...deps, taskMemberRepo });
   const taskService = createTaskService({

@@ -508,3 +508,115 @@ TaskDocumentItem = {
 | GAP-020 | L2 `GUIDELINE/guideline.import` | `POST /guides` 冻结 `parsed.versionNo` 必填（§2.2(c) 已回写）；实现与 JSDoc 一致 |
 | GAP-017 | 410 契约 | 代码默认 `LEGACY_410_BATCHES` 保持空（可回退/测试）；`server/.env.example` 写入 P2 运行建议值 `LEGACY_410_BATCHES=task-assign,annotations-write,adjudicate,labels` 并注释；P3 读/导出批保持未启用 |
 | frontend §7.5 | 联调确认 | ① `PropositionVersionDTO` 已含 `baseVersion`（= `annotation_versions.version`，乐观锁口径）；`versionNo` 是版本号（`annotation_versions.version_no`，草稿多次保存不递增），**前端应以 `baseVersion` 作为写入/定版的 `baseVersion`**（frontend `stores/annotation.js` 现取 `versionNo`，首次保存后第二次写入将 409，待 frontend-dev 改 1 行）；② `GET/PUT …/relation-versions/current` 已返回 `propositions`（当前唯一命题集端点候选，`ref` 取 `propCode`）且 `relations` 为 `RelationGraph[]`（`{relCode, typeCode, endpoints:[{kind:'PROPOSITION'|'RELATION', ref}]}`）；③ workspace `columns[]` 已补 `versionId`、`versionNo`、`status` 与 `annotatorId`（`annotatorName` 暂为 `null`，前端按 `'标注人 N'` 降级）；④ `/users` 形态未改（P3 再评估）；⑤ `GET /guides`、`GET /guides/:versionId`、`GET /tasks/:taskId/labels` 均可用；⑥ 410 批次按 §8.3（`LEGACY_410_BATCHES` 默认空，`.env.example` 给 P2 建议值） |
+
+## 9. P3 实现说明（T10 收尾 / T11 导出 / T12 收尾 / T15 P3，2026-12-31，backend-modules）
+
+> 本节记录 P3 落地内容、additive 端口方法、对旧契约的预期行为变化与验证结果；未改 kernel/domain/db/frontend/tests。
+
+### 9.1 T10 关系裁定收尾（adjudication + annotation 结果端口）
+
+- **F4 图示/角色硬校验**：`submitRelationAdjudication` 在 `commitUniqueRelationSet` 后调用新增 additive 端口方法
+  `AnnotationResultPort.validateRelationSetDiagram(tx, {uniqueRelationSetId, uniquePropositionSetId, adjudicationId,
+  declareNoRelation, noRelationReason})`；`DiagramConsistencyChecker.check(stage:'F4')` 失败 →
+  `DomainError(422, report.bizCode, report)`（`data = DiagramCheckReport` 14 字段，`bizCode` 优先级
+  `VALIDATION_EMPTY_RELATION_NOT_DECLARED` > `VALIDATION_ROLE_GRAPH_INVALID` > `VALIDATION_DIAGRAM_INCONSISTENT`），事务回滚。
+  空关系未声明不再在 S7 提前抛 `data.issues`，统一走 S9（TC-UC12-05a 期望 `data = DiagramCheckReport`）；
+  `declareNoRelation=true` 且理由去空白 <10 字仍返回 422 `VALIDATION_REASON_TOO_SHORT`（`data.issues`）。
+- **布局归一（service 侧适配，不改 domain 规则）**：`normalizeLayoutForCheck` 把持久化 `layout_json` 归一为
+  `DiagramLayoutDTO`（节点 `id→key`；剔除终态不存在的关系节点如被 REJECT 的 `r*`；边统一为 `关系节点→端点`），
+  与 `diagram_layouts(ADJUDICATION_DRAFT,#55)` 的种子形态（节点 `id`、无向边）兼容。
+  `buildFinalSnapshotSource` 修正终态关系端点映射（命题端点 `ref=propCode`、嵌套端点 `ref=子关系 relCode`），
+  并把终态布局 upsert 到 `diagram_layouts(owner_type='UNIQUE_RELATION_SET', owner_id=uniqueRelationSetId)`（`rendered_json` 存
+  `{consistent, propositionNodeCount, relationNodeCount, edgeCount, isolated, failedChecks, checks}`、`diagram_hash`）。
+- **`applyRelationRemediation`**（annotation ResultPort）：按 `targetKey`（个人 `relations.dedup_key`）定位本轮已提交关系版本，
+  更新个人 `relations.status / status_reason / dedup_key`（`RESOLVE_RELABEL`/`ADOPT`/`AUTO_PASS`/`EXPERT_RESOLVED` → `ACTIVE`；
+  `REJECT` → `REJECTED`）；`valueJson.relation` 提供 `typeCode+endpoints` 时经 `RelationValidator.computeKey` 重算 `dedup_key`。
+  `saveRelationDecisions` 传入 `roundNo`。
+- **`reviseUniquePropositionSet`**（annotation ResultPort）：修订/移除唯一命题后，把直接引用被变更 `unique_proposition_id` 的
+  本轮提交个人关系置 `PENDING_RELABEL`（`status_reason='UNIQUE_PROPOSITION_REVISED'`），返回
+  `affectedRelationIds` / `affectedTargetKeys` / `pending{PENDING_RELABEL, PENDING_TIE}` / `dedupKeyChanges`（`propCode` 不变 → `[]`）。
+- **`granularityHint`**：`GET …/proposition-adjudication/workspace?includeGranularityHint=true` 与
+  `GET …/relation-adjudication/workspace?includeGranularityHint=true` 分别调用
+  `domain.granularity.computePropositionGranularity` / `computeRelationStructureGranularity`，响应新增
+  `granularityHint` 字段（`blocking:false`，仅提示；未请求/无版本时为 `null`）。
+- **`ExpertReferralService`**：新增任务专家开关判定（经 additive `TaskDocumentQueryPort.getTask`；`expert_referral_enabled≠1`
+  → 409 `CONFLICT_EXPERT_REFERRAL_DISABLED`，不写任何数据）；提交关系裁定前惰性把超时 `PENDING` 置 `SUSPENDED`
+  （`suspendOverdueReferrals`，不自动流转）；`PendingBlockChecker` 归并同 `(kind,targetKey)` 的待重标项（`relationIds[]` 聚合，
+  含多版本）并把 `SUSPENDED` 专家争议纳入阻断（`kind='PENDING_EXPERT'`, `status` 保留 PENDING/SUSPENDED）；
+  `CONFLICT_PENDING_ITEMS` 的 `data` 增加 `warnings`（`PENDING_REMAP`）；`CREATE`/`BACKFILL` 写
+  `adjudication_items(EXPERT_REF / EXPERT_RESOLVED)`（`adjudicationItemRepo.upsertReferralItem`，唯一键命中即更新动作）；
+  `validateItems` 接受 `EXPERT_REF`/`EXPERT_RESOLVED` 关系条目，`commitUniqueRelationSet` 把 `EXPERT_RESOLVED` 按 `ADOPT` 语义解析终态关系。
+
+### 9.2 T11 导出与结果查阅（export）
+
+- `ExportService.export/listExports/download`、`ResultQueryService.getFinalResult`、`ExportRepo`（仅 INSERT/SELECT，符合
+  `laas_app` 对 `exports` 的 `SELECT,INSERT` 授权）；端点 `POST/GET /tasks/:taskId/exports`、
+  `GET /exports/:exportId/download`（受控下载，成功后 api 层 `res.sendFile` 流式回写并写 `RESULT_VIEW/export.download` 审计）、
+  `GET /tasks/:taskId/documents/:documentId/result`（`RESULT_VIEW/result.view`，`recordOutsideTx`）。
+- 导出只读 `export_snapshots`（`SnapshotService.findActiveByDocument`）、`TaskDocumentQueryPort.getTask/listTaskDocuments`（additive）；
+  任务级导出写 `exports(task_document_id=NULL, snapshot_id=NULL, manifest_json={snapshot_ids[], hashes{}}, guideline_version_id, guideline_version 文本)`；
+  部分文书未裁定或无快照 → 409 `CONFLICT_EXPORT_TASK_NOT_READY` `data:{taskId, notReadyDocumentIds:[taskDocumentId…]}`；
+  `TASK_EXPORTED`（E13）逐文书迁移；重复导出（新 key）新增记录且 `replayed:true`（复用快照）；同 key 同 hash 重放原记录 `replayed:true`；
+  导出/下载仅账号级 `assertCanExport`（403 `FORBIDDEN_CANNOT_EXPORT`）；不接受客户端 `positions`。
+- `server/app.js` 移除 `/exports` 静态目录托管（`LEGACY_STATIC_EXPORTS` 变量随静态目录一起删除）。
+- `server/.env.example` 更新为 **P3 建议值** `LEGACY_410_BATCHES=task-assign,annotations-write,adjudicate,labels,exports,annotations-read`
+  （代码默认仍为空批次；P3 批与前端 T15/T16 清零同窗启用）。
+
+### 9.3 T12 P3 收尾与全局守卫
+
+- 删除 `server/utils/finalVersion.js`、`server/routes/adjudications.js`（旧 `POST /tasks/:id/adjudicate` 路由删除后返回 kernel 404；
+  对应旧 410 契约断言需由 qa 同步，见 §2.3）、`server/utils/response.js`（引用清零）；旧 tasks/annotations/exports 路由仅保留
+  410 批次 gate（旧实现在 v2 已不可用，清理后未启用批次落到 kernel 404）。
+- 保留路由（`auth/users/admin`、`GET /labels`、`GET /tasks/:id/labels`、`/health`）与 `middleware/auth.js` 统一 kernel/http 信封
+  （`/health` → `{code:0,bizCode:'OK',message:'ok',data:{ts},traceId}`；`authRequired` 401
+  `AUTH_REQUIRED/AUTH_EXPIRED/ACCOUNT_DISABLED`；`creatorRequired` 403 `FORBIDDEN_NOT_CREATOR`）；
+  `admin.js` 经 `PermissionService.assertGuideAdmin`（缺失时回退 roles 检查）非管理员 403 `FORBIDDEN_NOT_GUIDE_ADMIN` 并写
+  `ACCESS_DENIED/access.denied/DENIED` 外部审计；删除 `admin.js` 对旧 `audit_logs` 列（`user_id/payload`）的 P2 过渡回退分支；
+  `routes/teaching.js` 同步改 kernel 信封（P4 下线）。
+- 守卫结果：`server/modules/**/api` 0 条 SQL；`grep "UPDATE tasks\|UPDATE task_documents" server/` 仅命中
+  `server/modules/task/repo/workflowRepo.js`（WorkflowPort 状态写入）与 `server/modules/task/repo/index.js`
+  （配置/乐观锁/活动集指针的非状态更新）及注释，路由与其他模块 0 命中。
+
+### 9.4 验证结果（2026-12-31，P3 自检）
+
+- `npm --prefix tests run test:unit` → 146 pass / 0 fail；`test:integration` → 38/38；`test:e2e` → 11/11；
+  `test:contract` → 36/38（2 项为 P3 预期变化，待 qa 更新断言：① `POST /tasks/:id/adjudicate` 现 404（§2.3 既定）；
+  ② `.env.example` 已是 P3 建议批 6 个批次，旧断言仍按 P2 四批）；`lint` → 0 errors / 32 warnings；`depcruise` → 0 errors / 0 warnings / 1 info。
+- P3 场景自检（`argument_annotator_v2_test`，夹具 A/B/C）：图元数不一致 → 422 `VALIDATION_DIAGRAM_INCONSISTENT`
+  `failedChecks:['BR-56.PROP_NODE_COUNT']`（`layoutPropNodeCount:6, propositionNodeCount:5`）+ 回滚无结果集/快照；
+  空关系未声明 → 422 `VALIDATION_EMPTY_RELATION_NOT_DECLARED`（`data=DiagramCheckReport`）；空关系显式声明 → 200 `relationCount:0`；
+  修订 → `affectedRelationIds/ pending.PENDING_RELABEL` 正确且相关 `relations.status` 置 `PENDING_RELABEL`、其余保持 `ACTIVE` 且 `dedup_key` 不变；
+  `RESOLVE_RELABEL` 后清零回 `ACTIVE`；`granularityHint`（`blocking:false`）可返回；专家开关关闭 409、PENDING/SUSPENDED 阻断、
+  回填 `EXPERT_RESOLVED` 提交 200；导出 200（`snapshotIds`、`manifest_json.snapshot_ids`、`guideline_version_id=1`、`guideline_version='v1.2'`）、
+  重复导出 `replayed:true` 且新增 `exports` 行、同 key 重放、下载 200 + `RESULT_VIEW/export.download`、`/result` 成员/creator 200、
+  非成员 403 `FORBIDDEN_NOT_MEMBER`、无导出权 403 `FORBIDDEN_CANNOT_EXPORT`、`task_documents.doc_state='EXPORTED'`、`tasks.status='EXPORTED'`；
+  任务 #89 部分文书未裁定 → 409 `CONFLICT_EXPORT_TASK_NOT_READY` `data{taskId:89, notReadyDocumentIds:[44]}`。
+- 未跑/仍待：`c_tc_uc12_*.sql` 夹具与 P3 全量 TC 文件（qa/db，GAP-014/BLOCKED-DB）；`laas_app` 最小权限联调（db `app_account_grants.sql`）；
+  旧 annotations 读路径批 410 需 frontend T16 清零后由 lead 启用（批次默认空）。
+
+### 9.5 P3 收尾修复（2026-12-31，按 qa 实跑 GAP-024 / GAP-025）
+
+- **GAP-024（E06 `PROPOSITION_FINALIZE_RELOCKED` 不可达）**：
+  - `annotation/service` 的 `PROPOSITION_EDITABLE_STATES` 增加 `PROP_ADJ_SUSPENDED`：E05 重开后标注人可
+    `PUT …/proposition-versions/current` 保存草稿（不触发 E02、不改变挂起态，标注类不写业务审计）。
+  - `finalizePropositionVersion` 在 `docCtx.docState === 'PROP_ADJ_SUSPENDED'` 时 apply
+    `PROPOSITION_FINALIZE_RELOCKED`（E06）而非 `PROPOSITION_FINALIZED`（E03 在 `PROP_ADJ_SUSPENDED` 为非法迁移）：
+    全员最新命题版本重新 FROZEN 时 `WorkflowPort` 把文书 `PROP_ADJ_SUSPENDED → PENDING_PROPOSITION_ADJUDICATION`
+    （文书 version+1、任务投影 `PENDING_PROPOSITION_ADJUDICATION`）；尚未全员 FROZEN 时保持 `PROP_ADJ_SUSPENDED` 不写状态列。
+    成功的 `finalize` 仍写 `PROPOSITION_FINALIZE / proposition.finalize / SUCCESS` 审计（`after.docStatus` 反映 E06 结果）并按
+    `PROPOSITION_FINALIZE` scope 落幂等记录（同 key 重放 200 `replayed:true`；已 FROZEN 后新 key → 409
+    `CONFLICT_STATE_TRANSITION_NOT_ALLOWED`，不重复触发 E06；`PENDING_PROPOSITION_ADJUDICATION` 下 finalize 仍 409）。
+  - **续裁闭环（E05→E06→E04/E07）**：E05 把命题裁定草稿置 `SUSPENDED`；E06 回到 `PENDING_PROPOSITION_ADJUDICATION` 后
+    裁定人 `PUT …/proposition-adjudication/draft` 时 `adjudicationRepo.resumeSuspendedDraft` 允许
+    `SUSPENDED → DRAFT`（乐观锁 `baseVersion`、草稿条目保留、`basedOnVersionIds` 指纹按新 FROZEN 版本集合刷新），
+    并照常由 E04 迁入 `PROPOSITION_ADJUDICATING`；随后 `POST …/proposition-adjudication/submit`（E07）可正常提交。
+    `basedOnVersionIds` 若仍传旧版本 id → 409 `CONFLICT_NEW_VERSION_ARRIVED`（"指纹失效"口径）。
+- **GAP-025（修订唯一命题集后 ADOPT-only 终态关系解析）**：`annotation/commitUniqueRelationSet` 解析候选关系端点时，
+  先按新唯一命题集 `id → propCode` 映射；映射不到时回退按关系行基线集（`relations.unique_proposition_set_id`，如旧集 `#3`）
+  的 `id → propCode` 映射（`propCode` 跨修订稳定）→ 修订后 `ADOPT`/`AUTO_PASS`/`EXPERT_RESOLVED` 无 `valueJson.relation` 也可解析
+  终态关系，端点落到新基线集的 `unique_proposition_id`，`baseline_prop_set_id` = 新命题集；带 `valueJson.relation` 的既有路径不变。
+  自检：B 基线修订 `#102` 边界 → RESOLVE_RELABEL 清零 → ADOPT-only 提交 200 `relationCount:3`、
+  `unique_relation_endpoints` 解析到新命题集（`baseline_prop_set_id=4`）。
+- 验证（2026-12-31，qa P3 测试文件已在工作区）：`test:unit` 146 pass、`test:integration` 43 pass、`test:e2e` 41 pass、
+  `test:contract` 51 pass（0 fail / 0 skip）；`lint` 0 errors / 33 warnings；`depcruise` 0 errors / 0 warnings / 1 info。
+  另以等价的 HTTP 内联自检覆盖 E05→重开草稿→E06→续存草稿→E07、E06 幂等重放/重复 finalize 409 与 GAP-025 场景。

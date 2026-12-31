@@ -525,6 +525,35 @@ function createRelationRepo() {
       );
       return Number(packetOf(raw).affectedRows || 0);
     },
+
+    /**
+     * 裁定补救更新（T10：`applyRelationRemediation` / `reviseUniquePropositionSet` 用）：
+     * 更新个人 `relations.status`/`status_reason`/`dedup_key` 并递增 `version`。
+     *
+     * @param {object} tx 调用方事务
+     * @param {number} relationId
+     * @param {{status?:string, statusReason?:string|null, dedupKey?:string}} patch
+     * @returns {Promise<number>} 受影响行数
+     */
+    async updateRemediation(tx, relationId, patch) {
+      const sets = ['version = version + 1'];
+      const params = [];
+      if (patch.status !== undefined) {
+        sets.push('status = ?');
+        params.push(patch.status);
+      }
+      if (patch.statusReason !== undefined) {
+        sets.push('status_reason = ?');
+        params.push(patch.statusReason === null ? null : String(patch.statusReason).slice(0, 500));
+      }
+      if (patch.dedupKey !== undefined) {
+        sets.push('dedup_key = ?');
+        params.push(patch.dedupKey);
+      }
+      params.push(relationId);
+      const raw = await tx.query(`UPDATE relations SET ${sets.join(', ')} WHERE id = ?`, params);
+      return Number(packetOf(raw).affectedRows || 0);
+    },
   };
   return repo;
 }
