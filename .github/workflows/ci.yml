@@ -110,11 +110,27 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then
             echo "::notice title=未启用::tests/integration 尚无 *.test.js（P2 交付），本步不计通过；见 tests/GAPS.md"
           else
-            npm --prefix tests run test:integration
+            set +e
+            npm --prefix tests run test:integration 2>&1 | tee /tmp/test-integration.log
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" -ne 0 ]; then
+              msg=$(tail -n 30 /tmp/test-integration.log | tr '\r\n' '  ' | cut -c1-1400)
+              echo "::error title=test:integration failed::$msg"
+            fi
+            exit "$rc"
           fi
 
       - name: test:contract（L4 静态规则自检 + 旧接口 410 分批）
-        run: npm --prefix tests run test:contract
+        shell: bash
+        run: |
+          set +e
+          npm --prefix tests run test:contract 2>&1 | tee /tmp/test-contract.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            msg=$(tail -n 30 /tmp/test-contract.log | tr '\r\n' '  ' | cut -c1-1400)
+            echo "::error title=test:contract failed::$msg"
+          fi
+          exit "$rc"
 
       - name: test:e2e（P2/P3 起启用；无测试文件时记“未启用”，不计通过）
         shell: bash
@@ -124,7 +140,14 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then
             echo "::notice title=未启用::tests/e2e 尚无 *.test.js（P2/P3 交付），本步不计通过；见 tests/GAPS.md"
           else
-            npm --prefix tests run test:e2e
+            set +e
+            npm --prefix tests run test:e2e 2>&1 | tee /tmp/test-e2e.log
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" -ne 0 ]; then
+              msg=$(tail -n 30 /tmp/test-e2e.log | tr '\r\n' '  ' | cut -c1-1400)
+              echo "::error title=test:e2e failed::$msg"
+            fi
+            exit "$rc"
           fi
 
       - name: lint（tests/ 0 error；server 旧代码 P1 为 warning 基线）
