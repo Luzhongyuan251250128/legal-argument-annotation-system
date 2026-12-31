@@ -75,6 +75,50 @@ async function closePool(pool) {
   if (pool && typeof pool.end === 'function') await pool.end();
 }
 
+/**
+ * 「可重绑定」连接池代理（L2/L3 用）：每条用例重建测试库（DROP/CREATE DATABASE）后，
+ * 旧连接上的默认库失效（ER_BAD_DB_ERROR 1049），因此进程内 app 必须持有代理池，
+ * 由用例在每次 setup() 后 `use(newPool)` 换绑到底层真实 mysql2 pool。
+ *
+ * 仅暴露 app/kernel 需要的 `query`/`execute`/`getConnection`/`end`；未绑定时给出明确错误，
+ * 不会静默连到其他库。
+ */
+function createResettablePool() {
+  let current = null;
+  const assertBound = () => {
+    if (!current) {
+      throw new env.ConfigError(
+        '可重绑定测试连接池尚未绑定真实池：请先调用 harness.setup(基线)（见 tests/helpers/case.js）。',
+        'POOL_NOT_BOUND',
+      );
+    }
+    return current;
+  };
+  const pool = {
+    query(...args) {
+      return assertBound().query(...args);
+    },
+    execute(...args) {
+      return assertBound().execute(...args);
+    },
+    getConnection(...args) {
+      return assertBound().getConnection(...args);
+    },
+    end(...args) {
+      return current ? current.end(...args) : Promise.resolve();
+    },
+  };
+  return {
+    pool,
+    use(nextPool) {
+      current = nextPool || null;
+    },
+    get current() {
+      return current;
+    },
+  };
+}
+
 /** 测试库现有表名（information_schema，按名称排序）。 */
 async function listTables(conn, database) {
   const dbName = env.assertSafeTestDbName(database || env.getDbName());
@@ -199,6 +243,7 @@ module.exports = {
   createMultiStatementConnection,
   createPool,
   closePool,
+  createResettablePool,
   listTables,
   tableCount,
   countRows,

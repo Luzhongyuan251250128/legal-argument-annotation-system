@@ -158,6 +158,14 @@ const AUDIT_ACTIONS = Object.freeze({
   EXPORT_CREATE: 'export.create',
   EXPORT_DOWNLOAD: 'export.download',
   RESULT_VIEW: 'result.view',
+  MEMBER_UPDATE: 'member.update',
+  TASK_EXPERT_SWITCH: 'task.expert-switch.update',
+  GUIDE_IMPORT: 'guideline.import',
+  GUIDE_PUBLISH: 'guideline.publish',
+  GUIDE_ELEMENT_TYPE_UPDATE: 'guideline.element-type.update',
+  GUIDE_DISABLE: 'guideline.disable',
+  USER_CAN_EXPORT_GRANT: 'user.can-export.grant',
+  USER_CAN_EXPORT_REVOKE: 'user.can-export.revoke',
 });
 
 /**
@@ -182,6 +190,13 @@ const AUDIT_MAP = Object.freeze({
   'documents:result': { eventType: 'RESULT_VIEW', successAction: AUDIT_ACTIONS.RESULT_VIEW, audited: true },
   'tasks:terminate': { eventType: 'TASK_TERMINATE', successAction: AUDIT_ACTIONS.TASK_TERMINATE, audited: true },
   'tasks:reset': { eventType: 'MEMBER_PERMISSION', successAction: AUDIT_ACTIONS.TASK_RESET, audited: true },
+  'tasks:expert-switch': { eventType: 'MEMBER_PERMISSION', successAction: AUDIT_ACTIONS.TASK_EXPERT_SWITCH, audited: true },
+  'members:update': { eventType: 'MEMBER_PERMISSION', successAction: AUDIT_ACTIONS.MEMBER_UPDATE, audited: true },
+  'guides:import': { eventType: 'GUIDELINE', successAction: AUDIT_ACTIONS.GUIDE_IMPORT, audited: true },
+  'guides:publish': { eventType: 'GUIDELINE', successAction: AUDIT_ACTIONS.GUIDE_PUBLISH, audited: true },
+  'guides:element-type-update': { eventType: 'GUIDELINE', successAction: AUDIT_ACTIONS.GUIDE_ELEMENT_TYPE_UPDATE, audited: true },
+  'guides:disable': { eventType: 'GUIDELINE', successAction: AUDIT_ACTIONS.GUIDE_DISABLE, audited: true },
+  'admin:user-can-export': { eventType: 'MEMBER_PERMISSION', successAction: AUDIT_ACTIONS.USER_CAN_EXPORT_GRANT, audited: true },
   // 标注类（除 401/403 → ACCESS_DENIED 外不写业务审计；TC-14a/14b 无审计增量）
   'relation-versions:submit': { eventType: null, successAction: null, audited: false },
   'proposition-versions:current': { eventType: null, successAction: null, audited: false },
@@ -215,14 +230,20 @@ function expectedAuditOutcome(input) {
   if (httpStatus >= 200 && httpStatus < 300) {
     return { eventType: spec.eventType, action: spec.successAction, result: 'SUCCESS' };
   }
+  // QA-Q2 5（已裁决）：action 仅对 6-1 定名的 `relation.adjudication.submit`（成功）/`relation.adjudication.rejected`
+  // （409 CONFLICT_PENDING_ITEMS → REJECTED）/`access.denied`（401/403）精确断言；其余失败结果只断 event_type + result。
   if (httpStatus === 409 && bizCode === 'CONFLICT_PENDING_ITEMS') {
-    return { eventType: spec.eventType, action: spec.denyAction || spec.successAction, result: 'REJECTED' };
+    return {
+      eventType: spec.eventType,
+      action: spec.denyAction || spec.successAction,
+      result: 'REJECTED',
+    };
   }
   if (httpStatus === 409) {
-    return { eventType: spec.eventType, action: spec.denyAction || spec.successAction, result: 'DENIED' };
+    return { eventType: spec.eventType, action: null, result: 'DENIED' };
   }
-  // 422 / 500
-  return { eventType: spec.eventType, action: spec.denyAction || spec.successAction, result: 'FAILED' };
+  // 422 / 500（以及其余 4xx 失败）
+  return { eventType: spec.eventType, action: null, result: 'FAILED' };
 }
 
 /** 断言一条 audit_logs 行的映射三元组。 */

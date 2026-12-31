@@ -59,6 +59,18 @@ npm --prefix tests run depcruise       # dependency-cruiser（P1 全部规则 wa
   否则会互相 `DROP DATABASE` 造成偶发 `ER_BAD_DB_ERROR 1049` / `Token already exists`。qa 侧已对 1049/1046 做退避重试（`LAAS_BOOTSTRAP_ATTEMPTS`），
   db 侧也整轮重跑；根治办法是串行（见 `GAPS.md` GAP-010）。
 - **不改业务文件**：`lint`/`depcruise` 均只读执行；`cd ..` 只是为了把 ESLint/depcruise 的 basePath 设为仓库根（路径 glob/正则相对仓库根）。
+- **P2 套件运行前提**：`test:integration`、`test:e2e` 走进程内 `createApp({pool})`（B5：`server/app.js` 导出 `app`/`createApp` 且 require 不 listen）；
+  未落地时在 `before` 直接抛 `ConfigError [B5/P2][BLOCKED-BACKEND] APP_NOT_EXPORTED`（不 require 旧 app、不 listen、**不连库**）并让全部用例失败（不 skip）。
+  每条用例独立 `fixtures.setup(基线)` → `cleanup()`，app 持可重绑定连接池（`helpers/db.js#createResettablePool`）在重建测试库后换绑。
+  `test:contract` 的 HTTP 探针/410 用例优先进程内，B5 未落时自动退回独立子进程 `node server/app.js`（随机端口 + `DB_*` 指向测试库）。
+- **P2 实跑现状（2026-12-31 收尾复跑，全部串行）**：`db:bootstrap` exit 0（`tables=27/27`）；`test:unit` 146 pass；
+  `test:db` 35 pass；`test:integration` **38/38 pass**；`test:e2e` **11/11 pass**；`test:contract` **38/38 pass**；
+  `lint` 0 error / 98 warnings（server 旧代码基线）；`depcruise` 0 error / 0 warning / 1 info（94 modules / 158 deps）；
+  `frontend test` 119 pass / 2 todo、`frontend run check` 45 文件 0 失败。P2 初跑的 8 项失败已随 GAP-016③/019/021/022 关闭转绿
+  （逐条证据见 `tests/GAPS.md` §3.3）；P2 仍未关闭项（P3 全量 TC/GAP-014、E04–E09/E13/E15、并发子例、GAP-010 并发测试库风险）见 GAPS §1/§3.4。
+- **`LEGACY_410_BATCHES`**：`server/app.js` 默认空 = 旧接口 410 全部未启用（旧页面可运行）；`server/.env.example` 写入 P2 建议值
+  `task-assign,annotations-write,adjudicate,labels`（P3/P4 批未启用）；`legacy-410.test.js` 显式启用 P2 写批验证 410 形状，
+  另起默认未启用服务验证「不 410（可回退）」，并断言 `.env.example` 建议值与代码默认（GAP-017）。
 
 ## 3. 目录与职责
 
@@ -67,9 +79,11 @@ tests/
 ├─ package.json           脚本 + devDependencies（engines.node >= 22）
 ├─ config/env.js          读 TEST_DB_*；库名/凭据强校验；MySQL 版本与 sql_mode 判定；DDL/夹具路径常量
 ├─ scripts/require-tests.js 套件守卫（0 文件 → 非 0 退出，不把空跑当通过）
-├─ helpers/db.js          测试库连接池 / 计数与断言工具 / 受保护库元数据快照（只读 information_schema）
-├─ helpers/http.js        子进程 fetch 调用（P1 探活）/ 进程内 `loadApp()` + supertest（P2 起，需 B5 导出契约）
+├─ helpers/db.js          测试库连接池 / 可重绑定连接池（`createResettablePool`）/ 计数与断言工具 / 受保护库元数据快照
+├─ helpers/http.js        子进程 fetch 调用 / 进程内 `loadApp()`+`createSupertestClient`（P2 起，需 B5 导出契约）/
+│                         `startTestServer()`（B5 未落时以子进程 `node server/app.js` 兜底给 L4 契约用）/ `assertInProcessAppReady`
 ├─ helpers/assert.js      断言单一事实源：统一信封 + traceId、审计 (event_type, action, result) 映射、VO/Issue/Report 形状
+├─ helpers/case.js        L2/L3 用例夹具外壳：进程内 app + 可重绑定连接池 + 基线重建 + 审计增量断言
 ├─ db/bootstrap.js        测试库引导（重建 + 建表 + 断表数 + 输出 DDL 源/版本）；CLI：`db:bootstrap` / `db:reset`
 ├─ db/ddl-source.js       DDL 唯一真源读取 + 库名 token 替换 + 表名解析（不维护第二份 DDL）
 ├─ db/bootstrap-guard.test.js  护栏回归：库名强校验 / 服务端版本与 sql_mode / CLI 非 0 退出（不需要连库）
@@ -79,9 +93,11 @@ tests/
 ├─ db/fixtures.test.js    基线 A/A′/B/C 的表 7-0 固定 ID 与行数校验 + cleanup（schema + seed only）
 ├─ fixtures/ids.js        固定 ID / 口令常量 / 期望值（唯一维护点；夹具变更由 db 通知后在此同步）
 ├─ unit/{domain,kernel}/  L1：12 个冻结文件由 kernel-domain 落位（qa 只运行/报告，不改其文件与断言）
-├─ contract/              L4：`static-rules.test.js`（ESLint/depcruise 规则自检）；P2 起加旧接口 410 分批与 HTTP 探针
-├─ integration/ e2e/      L2 / L3：P2–P3 交付（当前为空 → 套件守卫非 0 退出 + CI 标「未启用」）
-└─ GAPS.md                缺口清单（qa 唯一维护，列与状态词见 docs/specs/qa-verify.md §6.3）
+├─ contract/              L4：`static-rules.test.js`（ESLint/depcruise 规则自检）+ `legacy-410.test.js`（BE-Q2 14 行分批与
+│                         replacementEndpoints）+ `http-probe.test.js`（/health、未知路由 404、X-Trace-Id、/exports 分期）
+├─ integration/           L2：`workflow/permission/idempotency/audit.test.js`（HTTP + SQL，需 B5 导出契约）
+├─ e2e/uc12/              L3：P2 范围 TC-UC12-01/07a/07b/08/14a/14b/15（P3 全量 TC 待 c_tc_uc12_* 夹具与接口）
+└─ GAPS.md                缺口清单与阶段实跑记录（qa 唯一维护，列与状态词见 docs/specs/qa-verify.md §6.3）
 ```
 
 根级质量配置（本角色所有）：`eslint.config.js`、`.dependency-cruiser.cjs`、`.github/workflows/ci.yml`。
