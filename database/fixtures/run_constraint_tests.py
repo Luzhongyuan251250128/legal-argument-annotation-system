@@ -313,10 +313,10 @@ CASES = [
     ("N10", "空关系声明理由去空白<10 字 → 3819",
      "UPDATE unique_relation_sets SET declare_no_relation=1, no_relation_reason='无关系' WHERE id=701",
      "3819", True),
-    ("N11c", "唯一关系集端点跨基线集（baseline=4 而命题属 set 3）→ 1452",
+    ("N11c", "唯一关系集端点跨基线集（baseline=4 而命题 #103 属 set 3；避开 #101 的 (relation,prop) 唯一键以稳定命中 FK）→ 1452",
      "INSERT INTO unique_relation_endpoints (unique_relation_id, unique_relation_set_id, baseline_prop_set_id,"
      " ordinal, endpoint_role, endpoint_type, unique_proposition_id)"
-     " VALUES (711, 701, 4, 2, 'MEMBER', 'UNIQUE_PROPOSITION', 101)",
+     " VALUES (711, 701, 4, 2, 'MEMBER', 'UNIQUE_PROPOSITION', 103)",
      "1452", True),
     ("N12", "非法 doc_state 枚举值 → 1265",
      "UPDATE task_documents SET doc_state='BAD' WHERE id=42",
