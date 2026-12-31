@@ -1,36 +1,47 @@
 'use strict';
 
 /**
- * tests/contract/http-probe.test.js —— L4 契约：/health 信封时点 / 未知路由 404（kernel notFoundHandler）/ Trace-Id / 静态 /exports 分期
+ * tests/contract/http-probe.test.js —— L4 契约：/health 统一信封 / 未知路由 404（kernel notFoundHandler）/
+ * Trace-Id / `/exports` 静态目录已下线（P3）/ 保留路由统一信封（GAP-004）
  * （qa-verify 所有；只经 HTTP，不 require server/modules/**、server/routes/**）
  *
- * 依据：docs/specs/qa-verify.md §2.5-A（`/health` P1–P2 旧信封只断 HTTP 200 + code===0 + data.ts，GAP-004；
- *      未知路由 404 自 P2 起走 kernel `notFoundHandler`：`code:404`、`bizCode:'NOT_FOUND_TASK'`、`data:{method,path}`、
+ * 依据：docs/specs/qa-verify.md §2.5-A（`/health` 自 P3 起统一信封 `{code:0,bizCode:'OK',traceId}`；
+ *      未知路由 404 走 kernel `notFoundHandler`：`code:404`、`bizCode:'NOT_FOUND_TASK'`、`data:{method,path}`、
  *      `traceId` 32 hex 且 `X-Trace-Id` 同值；入站合法 X-Trace-Id 复用）、§3 L4 行、docs/plans/qa-verify.md T8；
  *      docs/specs/backend-modules.md §2.1（统一信封切点：/health P3 切新形；`/exports` 静态目录 P3 移除）。
  *
- * 断言口径（P2）：
- *   1) `/health`：HTTP 200 + `code === 0` + `data.ts` 为数字；**不**写死 bizCode/traceId（GAP-004，P3 再收紧）；
+ * 断言口径（P3）：
+ *   1) `/health`：HTTP 200 + 统一信封（`code:0` / `bizCode:'OK'` / `data.ts` 数字 / `traceId` 32 hex 且与 `X-Trace-Id` 同值）；
  *   2) 未知路由：HTTP 404 + `code:404` + `bizCode:'NOT_FOUND_TASK'` + `data:{method,path}` + `traceId`（与 `X-Trace-Id` 一致）；
  *   3) 入站合法 `X-Trace-Id`（32 hex）被复用（traceMiddleware 路由前挂载，旧路由也生效）；
- *   4) `GET /exports/*` 静态目录 P2 仍保留（P3 才移除 → 不提前出现 kernel 404）。
+ *   4) `GET /exports/*` 静态目录**已于 P3 移除**：静态文件不可访问（无 token → 401 统一信封 AUTH_REQUIRED，
+ *      说明静态挂载不在鉴权之前；带 token → kernel 404 NOT_FOUND_TASK）；
+ *   5) 保留路由（`GET /labels`、`GET /admin/users`）P3 起统一信封（GAP-004 关闭依据）；`/admin/*` 非管理员
+ *      403 统一 `FORBIDDEN_NOT_GUIDE_ADMIN`。
  */
 
-const { test, before, after } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const env = require('../config/env');
 const http = require('../helpers/http');
 const A = require('../helpers/assert');
+const ids = require('../fixtures/ids');
 const { bootstrap } = require('../db/bootstrap');
 
 const UNKNOWN_PATH = '/__qa_unknown_route__';
 
 let server;
+let adminToken;
+let annotatorToken;
 
 before(async () => {
   await bootstrap({ quiet: true, databaseName: env.getDbName() });
   server = await http.startTestServer();
+  const admin = await http.loginWithClient(server.client, ids.SEED.ADMIN_USERNAME, ids.SEED.ADMIN_PASSWORD);
+  adminToken = admin.token;
+  // 夹具用户（#11）在 00_seed_base 之后才有；契约套件不加载夹具 → 用种子 admin 验证保留路由；
+  // 非管理员 403 用注册新账号（roles=[]）构造，避免依赖夹具。
 });
 
 after(async () => {
@@ -38,48 +49,112 @@ after(async () => {
   await http.closeTrackedDefaultPools();
 });
 
-test('/health：P1–P2 旧信封，仅断 HTTP 200 + code===0 + data.ts（不写死 bizCode/traceId，GAP-004）', async () => {
-  const res = await server.client.request({ method: 'GET', path: '/health' });
-  assert.equal(res.status, 200, `/health 应 HTTP 200，实际 ${res.status} body=${JSON.stringify(res.body)}`);
-  const body = res.body || {};
-  assert.equal(body.code, 0, `/health body.code 应为 0，实际 ${body.code}`);
-  assert.ok(body.data && typeof body.data === 'object', '/health body.data 应为对象');
-  assert.equal(typeof body.data.ts, 'number', `/health data.ts 应为数字（时间戳），实际 ${typeof body.data.ts}`);
-});
-
-test('未知路由 404：P2 起走 kernel notFoundHandler（code:404 / bizCode:NOT_FOUND_TASK / data{method,path} / traceId）', async () => {
-  const res = await server.client.request({ method: 'GET', path: UNKNOWN_PATH });
-  const data = A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
-  assert.ok(data && typeof data === 'object', 'data 应为对象');
-  assert.deepEqual(data, { method: 'GET', path: UNKNOWN_PATH }, '未知路由 data 应为 {method, path}');
-  assert.match(String(res.body.traceId), A.TRACE_ID_PATTERN, 'traceId 应为 32 位小写 hex');
-  assert.equal(res.headers['x-trace-id'], res.body.traceId, '响应头 X-Trace-Id 应与 body.traceId 同值');
-});
-
-test('入站合法 X-Trace-Id 复用：未知路由 404 回显同一 traceId（traceMiddleware 对旧路由也生效）', async () => {
-  const inbound = '0123456789abcdef0123456789abcdef';
-  const res = await server.client.request({
-    method: 'GET',
-    path: UNKNOWN_PATH,
-    headers: { 'X-Trace-Id': inbound },
+describe('L4 HTTP 探针：/health 与未知路由', () => {
+  test('/health：P3 统一信封（code:0 / bizCode:OK / data.ts 数字 / traceId 32 hex 与 X-Trace-Id 同值）', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/health' });
+    const data = A.assertOkEnvelope(res);
+    assert.equal(typeof data.ts, 'number', `/health data.ts 应为数字（时间戳），实际 ${typeof data.ts}`);
   });
-  assert.equal(res.status, 404, `应 404，实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`);
-  assert.equal(
-    res.body && res.body.traceId,
-    inbound,
-    `入站合法 X-Trace-Id 应被复用，实际 body.traceId=${res.body && res.body.traceId}`,
-  );
-  assert.equal(res.headers['x-trace-id'], inbound, '响应头 X-Trace-Id 应回显复用的 traceId');
+
+  test('未知路由 404：走 kernel notFoundHandler（code:404 / bizCode:NOT_FOUND_TASK / data{method,path} / traceId）', async () => {
+    const res = await server.client.request({ method: 'GET', path: UNKNOWN_PATH });
+    const data = A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
+    assert.ok(data && typeof data === 'object', 'data 应为对象');
+    assert.deepEqual(data, { method: 'GET', path: UNKNOWN_PATH }, '未知路由 data 应为 {method, path}');
+    assert.match(String(res.body.traceId), A.TRACE_ID_PATTERN, 'traceId 应为 32 位小写 hex');
+    assert.equal(res.headers['x-trace-id'], res.body.traceId, '响应头 X-Trace-Id 应与 body.traceId 同值');
+  });
+
+  test('入站合法 X-Trace-Id 复用：未知路由 404 回显同一 traceId（traceMiddleware 对旧路由也生效）', async () => {
+    const inbound = '0123456789abcdef0123456789abcdef';
+    const res = await server.client.request({
+      method: 'GET',
+      path: UNKNOWN_PATH,
+      headers: { 'X-Trace-Id': inbound },
+    });
+    assert.equal(res.status, 404, `应 404，实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`);
+    assert.equal(
+      res.body && res.body.traceId,
+      inbound,
+      `入站合法 X-Trace-Id 应被复用，实际 body.traceId=${res.body && res.body.traceId}`,
+    );
+    assert.equal(res.headers['x-trace-id'], inbound, '响应头 X-Trace-Id 应回显复用的 traceId');
+  });
 });
 
-test('/exports/* 静态目录：P2 仍保留（P3 才移除并改走 kernel 404），P2 不得提前出现 kernel NOT_FOUND_TASK 404', async () => {
-  const res = await server.client.request({ method: 'GET', path: '/exports/__qa_missing__.json' });
-  assert.notEqual(res.status, 410, '/exports/* 不应 410');
-  const body = res.body || {};
-  const kernelNotFound = res.status === 404 && body.bizCode === 'NOT_FOUND_TASK' && body.data && body.data.path;
-  assert.equal(
-    kernelNotFound,
-    false,
-    `P2 阶段 /exports 静态挂载仍保留（P3 才移除）；实际 ${res.status} ${JSON.stringify(body).slice(0, 200)}`,
-  );
+describe('L4 HTTP 探针：/exports 静态目录 P3 已下线', () => {
+  test('GET /exports/*（无 token）→ 401 AUTH_REQUIRED（静态挂载已移除，不再先于鉴权吐文件）', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/exports/__qa_missing__.json' });
+    assert.notEqual(res.status, 200, '/exports 静态目录已下线，不得再返回 200 文件内容');
+    A.assertErrorEnvelope(res, { status: 401, bizCode: 'AUTH_REQUIRED' });
+  });
+
+  test('GET /exports/*（带 token）→ 404 NOT_FOUND_TASK（kernel notFoundHandler，无静态兜底）', async () => {
+    const res = await server.client.request({
+      method: 'GET',
+      path: '/exports/__qa_missing__.json',
+      token: adminToken,
+    });
+    assert.notEqual(res.status, 410, '/exports/* 不在 410 清单内（#10 仅 POST /exports）');
+    const data = A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
+    assert.deepEqual(data, { method: 'GET', path: '/exports/__qa_missing__.json' });
+  });
+
+  test('GET /exports/1/download 未被静态目录截获：走受控下载端点（导出不存在 → 404 + RESULT_VIEW 审计）', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/exports/999/download', token: adminToken });
+    A.assertErrorEnvelope(res, { status: 404, bizCode: 'NOT_FOUND_TASK' });
+    const data = res.body.data;
+    assert.equal(data && data.resource, 'EXPORT', '受控下载找不到导出时应返回 data{resource:EXPORT,id}');
+  });
 });
+
+describe('L4 HTTP 探针：保留路由 P3 统一信封（GAP-004）与 admin 403 码', () => {
+  test('GET /labels（保留路由）→ 统一成功信封 {code:0,bizCode:OK,traceId}', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/labels', token: adminToken });
+    const data = A.assertOkEnvelope(res);
+    assert.ok(Array.isArray(data.primary) && Array.isArray(data.secondary), 'GET /labels 保留四数组形态');
+  });
+
+  test('GET /labels 未登录 → 401 AUTH_REQUIRED 统一失败信封（保留路由不再回旧信封）', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/labels' });
+    A.assertErrorEnvelope(res, { status: 401, bizCode: 'AUTH_REQUIRED' });
+  });
+
+  test('GET /admin/users 非管理员 → 403 FORBIDDEN_NOT_GUIDE_ADMIN（统一 403 码）', async () => {
+    const username = `qa_nonadmin_${Date.now()}`;
+    const reg = await server.client.request({
+      method: 'POST',
+      path: '/auth/register',
+      body: { username, password: 'QaPassw0rd!', displayName: 'QA 非管理员' },
+    });
+    const regData = resDataOrFail(reg, 'POST /auth/register');
+    assert.ok(regData && regData.id, '注册应返回新用户 id');
+    const login = await http.loginWithClient(server.client, username, 'QaPassw0rd!');
+    annotatorToken = login.token;
+    const res = await server.client.request({ method: 'GET', path: '/admin/users', token: annotatorToken });
+    A.assertErrorEnvelope(res, { status: 403, bizCode: 'FORBIDDEN_NOT_GUIDE_ADMIN' });
+  });
+
+  test('GET /admin/users 管理员 → 统一成功信封', async () => {
+    const res = await server.client.request({ method: 'GET', path: '/admin/users', token: adminToken });
+    const data = A.assertOkEnvelope(res);
+    assert.ok(Array.isArray(data.items), 'admin 用户列表 data.items 应为数组');
+  });
+
+  test('POST /auth/login 成功 → 保留路由统一信封（data.token 存在）', async () => {
+    const res = await server.client.request({
+      method: 'POST',
+      path: '/auth/login',
+      body: { username: ids.SEED.ADMIN_USERNAME, password: ids.SEED.ADMIN_PASSWORD },
+    });
+    const data = A.assertOkEnvelope(res);
+    assert.ok(data.token, '登录成功 data.token 应存在');
+  });
+});
+
+function resDataOrFail(res, label) {
+  if (res.status !== 200) {
+    assert.fail(`${label} 期望 200，实际 ${res.status} body=${JSON.stringify(res.body).slice(0, 300)}`);
+  }
+  return res.body && res.body.data;
+}

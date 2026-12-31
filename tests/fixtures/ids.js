@@ -64,6 +64,30 @@ const P3 = Object.freeze({
   REVISION_BASE_SET_ID: 3,
   SUPERSEDED_SET_ID: 3,
   REVISION_UNIQUE_RELATION_SET_ID: 702,
+  // 修订终态（c_tc_uc12_revision.sql）：#4 的唯一命题 #201–#205、修订映射 5 行、幂等 K7、审计 4 行
+  REVISION_UNIQUE_PROPOSITION_IDS: Object.freeze([201, 202, 203, 204, 205]),
+  REVISION_RELABELED_PROPOSITION_ID: 202,
+  REVISION_AFFECTED_RELATION_IDS: Object.freeze([301, 303, 311]),
+  REVISION_PENDING_RELABEL: 3,
+  REVISION_MAPPING_ROWS: 5,
+  // 正向终态（c_tc_uc12_final.sql）：幂等 K1、audit 1 行、adjudication_items 3 行 AUTO_PASS
+  FINAL_IDEM_KEY: 'K1',
+  FINAL_AUDIT_ROWS: 1,
+  FINAL_ITEM_ACTIONS: Object.freeze(['AUTO_PASS', 'AUTO_PASS', 'AUTO_PASS']),
+  REVISION_IDEM_KEY: 'K7',
+  REVISION_AUDIT_ROWS: 4,
+  REVISION_ITEM_ACTIONS: Object.freeze(['RESOLVE_RELABEL', 'ADOPT', 'RESOLVE_RELABEL', 'REJECT']),
+  // 04c 角色图成环（c_tc_uc12_role_cycle.sql）
+  ROLE_CYCLE_PROPOSITION_IDS: Object.freeze([101, 102, 103]),
+  ROLE_CYCLE_RELATION_KEYS: Object.freeze(['A|p1|p2', 'S|p2|p3', 'S|p3|p1']),
+});
+
+/** P3 变体名（database/fixtures/c_tc_uc12_<variant>.sql；**自包含终态，不叠加基线**）。 */
+const P3_VARIANTS = Object.freeze({
+  FINAL: 'final',
+  REVISION: 'revision',
+  ROLE_CYCLE: 'role_cycle',
+  EMPTY_RELATIONS: 'empty_relations',
 });
 
 /**
@@ -94,8 +118,12 @@ const FIXTURE_FILES = Object.freeze({
   A_PRIME: 'a_prime.sql',
   B: 'b.sql',
   C_BASE: 'c_base.sql',
-  // P3 参数化变体：c_tc_uc12_<variant>.sql（variant 由各 TC 指定）
+  // P3 变体（自包含终态）：c_tc_uc12_<variant>.sql
   C_TC_PREFIX: 'c_tc_uc12_',
+  P3_FINAL: 'c_tc_uc12_final.sql',
+  P3_REVISION: 'c_tc_uc12_revision.sql',
+  P3_ROLE_CYCLE: 'c_tc_uc12_role_cycle.sql',
+  P3_EMPTY_RELATIONS: 'c_tc_uc12_empty_relations.sql',
 });
 
 /** 基线名（对外统一使用 'A' | 'Aprime' | 'B' | 'C'）。 */
@@ -183,6 +211,7 @@ module.exports = {
   MAIN,
   C,
   P3,
+  P3_VARIANTS,
   LEGACY_TEXT,
   FIXTURE_FILES,
   BASELINES,

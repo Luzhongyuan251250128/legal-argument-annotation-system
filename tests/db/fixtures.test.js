@@ -463,6 +463,524 @@ describe('基线夹具 loader：基线 C（脏/边界）', () => {
   });
 });
 
+/** P3 自包含变体（database/fixtures/c_tc_uc12_*.sql；**不叠加基线**，见 database/README.md §11.2）。 */
+const P3_VARIANT_COUNTS = {
+  final: {
+    documents: 1,
+    tasks: 1,
+    task_documents: 1,
+    task_document_members: 3,
+    unique_proposition_sets: 1,
+    unique_propositions: 5,
+    annotation_versions: 3,
+    propositions: 1,
+    relations: 3,
+    relation_endpoints: 7,
+    unique_relation_sets: 1, // #701 FORMED
+    unique_relations: 3, // #711/#712/#713
+    unique_relation_endpoints: 7,
+    adjudications: 1, // #55 SUBMITTED v2
+    adjudication_items: 3, // 3 × AUTO_PASS
+    expert_referrals: 0,
+    export_snapshots: 1, // #901
+    idempotency_records: 1, // K1
+    diagram_layouts: 1, // UNIQUE_RELATION_SET #701
+    proposition_mappings: 0,
+  },
+  revision: {
+    documents: 1,
+    tasks: 1,
+    task_documents: 1,
+    task_document_members: 3,
+    unique_proposition_sets: 2, // #3 SUPERSEDED + #4 FORMED
+    unique_propositions: 10, // #101–#105 + #201–#205
+    annotation_versions: 3,
+    propositions: 1,
+    relations: 5, // #301–#303 + #311 REJECTED / #312（键不变）
+    relation_endpoints: 11,
+    unique_relation_sets: 1, // #702
+    unique_relations: 3,
+    unique_relation_endpoints: 7,
+    adjudications: 1, // #55 SUBMITTED v3
+    adjudication_items: 4, // 2×RESOLVE_RELABEL + ADOPT + REJECT
+    expert_referrals: 0,
+    export_snapshots: 1, // #901
+    idempotency_records: 1, // K7
+    diagram_layouts: 1,
+    proposition_mappings: 0,
+  },
+  role_cycle: {
+    documents: 1,
+    tasks: 1,
+    task_documents: 1,
+    task_document_members: 3,
+    unique_proposition_sets: 1,
+    unique_propositions: 3, // #101–#103（3 命题闭环）
+    annotation_versions: 3,
+    propositions: 1,
+    relations: 6, // 两版本各有 A(p1,p2)/S(p2,p3)/S(p3,p1)
+    relation_endpoints: 12,
+    unique_relation_sets: 0,
+    unique_relations: 0,
+    unique_relation_endpoints: 0,
+    adjudications: 1, // #55 DRAFT v1
+    adjudication_items: 0,
+    expert_referrals: 0,
+    export_snapshots: 0,
+    idempotency_records: 0,
+    diagram_layouts: 1, // 草稿布局 3 命题 + 3 关系图元
+    proposition_mappings: 0,
+  },
+  empty_relations: {
+    documents: 1,
+    tasks: 1,
+    task_documents: 1,
+    task_document_members: 3,
+    unique_proposition_sets: 1,
+    unique_propositions: 5,
+    annotation_versions: 3,
+    propositions: 1,
+    relations: 0, // 关系候选集为空
+    relation_endpoints: 0,
+    unique_relation_sets: 0,
+    unique_relations: 0,
+    unique_relation_endpoints: 0,
+    adjudications: 1, // #55 DRAFT v1
+    adjudication_items: 0,
+    expert_referrals: 0,
+    export_snapshots: 0,
+    idempotency_records: 0,
+    diagram_layouts: 1, // 5 命题图元 + 0 关系统图元
+    proposition_mappings: 0,
+  },
+};
+
+describe('P3 自包含变体夹具（c_tc_uc12_*，不叠加基线）', () => {
+  test('c_tc_uc12_final：终态 #701/#711–#713/#901、#55 SUBMITTED v2、幂等 K1、审计 1 行', async () => {
+    const ctx = await fixtures.setupVariant(ids.P3_VARIANTS.FINAL);
+    try {
+      assert.deepEqual(
+        ctx.files,
+        [ids.FIXTURE_FILES.SEED_BASE, ids.FIXTURE_FILES.P3_FINAL],
+        'P3 变体只加载 00_seed_base.sql + 单个变体文件（不叠加基线）',
+      );
+      assert.equal(ctx.selfContained, true);
+      assert.equal(ctx.variant, ids.P3_VARIANTS.FINAL);
+
+      await withPool(async (pool) => {
+        assertCounts(await countAll(pool), P3_VARIANT_COUNTS.final, 'c_tc_uc12_final');
+        assert.equal(await dbHelper.countRows(pool, 'audit_logs'), ids.P3.FINAL_AUDIT_ROWS);
+        assert.equal(
+          await dbHelper.countRows(pool, 'unique_proposition_revisions'),
+          0,
+          'final 变体无修订映射行',
+        );
+
+        const [td] = await dbHelper.fetchRows(
+          pool,
+          'SELECT doc_state, version, active_unique_prop_set_id, active_unique_rel_set_id FROM task_documents WHERE id = ?',
+          [ids.MAIN.TASK_DOCUMENT_ID],
+        );
+        assert.equal(td.doc_state, 'ADJUDICATED');
+        assert.equal(Number(td.version), 9);
+        assert.equal(Number(td.active_unique_rel_set_id), ids.P3.UNIQUE_RELATION_SET_ID);
+        const [task] = await dbHelper.fetchRows(pool, 'SELECT status FROM tasks WHERE id = ?', [ids.MAIN.TASK_ID]);
+        assert.equal(task.status, 'ADJUDICATED');
+
+        const [adj] = await dbHelper.fetchRows(
+          pool,
+          'SELECT status, version, unique_relation_set_id, unique_proposition_set_id FROM adjudications WHERE id = ?',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.equal(adj.status, 'SUBMITTED');
+        assert.equal(Number(adj.version), 2);
+        assert.equal(Number(adj.unique_relation_set_id), ids.P3.UNIQUE_RELATION_SET_ID);
+
+        const [urs] = await dbHelper.fetchRows(
+          pool,
+          'SELECT status, unique_proposition_set_id, declare_no_relation, revision_no FROM unique_relation_sets WHERE id = ?',
+          [ids.P3.UNIQUE_RELATION_SET_ID],
+        );
+        assert.equal(urs.status, 'FORMED');
+        assert.equal(Number(urs.unique_proposition_set_id), ids.MAIN.PROPOSITION_SET_ID);
+        assert.equal(Number(urs.declare_no_relation), 0);
+
+        const rels = await dbHelper.fetchRows(
+          pool,
+          'SELECT id, rel_code, type_code, dedup_key FROM unique_relations WHERE unique_relation_set_id = ? ORDER BY id',
+          [ids.P3.UNIQUE_RELATION_SET_ID],
+        );
+        assert.deepEqual(
+          rels.map((r) => Number(r.id)),
+          [...ids.P3.UNIQUE_RELATION_IDS],
+          'unique_relations 固定 #711/#712/#713',
+        );
+        assert.deepEqual(
+          rels.map((r) => r.dedup_key),
+          ['S|p1|p2', 'A|p3|r1', 'J|p2|p4|p5'],
+        );
+
+        const eps = await dbHelper.fetchRows(
+          pool,
+          'SELECT unique_relation_id, ordinal, endpoint_type, baseline_prop_set_id, unique_proposition_id, child_unique_relation_id FROM unique_relation_endpoints ORDER BY unique_relation_id, ordinal',
+        );
+        assert.equal(eps.length, 7, '端点 7 行（S 2 + A 2 + J 3）');
+        for (const ep of eps) {
+          assert.equal(Number(ep.baseline_prop_set_id), ids.MAIN.PROPOSITION_SET_ID, '端点 baseline_prop_set_id=#3');
+          if (ep.unique_proposition_id !== null) {
+            assert.equal(ep.endpoint_type, 'UNIQUE_PROPOSITION');
+            assert.ok(
+              ids.MAIN.PROPOSITION_IDS.includes(Number(ep.unique_proposition_id)),
+              `端点 unique_proposition_id 应属 #101..#105，实际 ${ep.unique_proposition_id}`,
+            );
+          } else {
+            assert.equal(ep.endpoint_type, 'UNIQUE_RELATION');
+            assert.equal(Number(ep.child_unique_relation_id), ids.P3.NESTED_RELATION_ID);
+          }
+        }
+        const nested = eps.filter((ep) => ep.child_unique_relation_id !== null);
+        assert.equal(nested.length, 1, '嵌套端点恰 1 行');
+        assert.equal(Number(nested[0].unique_relation_id), 712, '嵌套端点在 A(p3,r1)=#712 上');
+        assert.equal(Number(nested[0].child_unique_relation_id), ids.P3.NESTED_RELATION_ID);
+
+        const [snap] = await dbHelper.fetchRows(
+          pool,
+          'SELECT id, task_document_id, unique_proposition_set_id, unique_relation_set_id FROM export_snapshots WHERE id = ?',
+          [ids.P3.SNAPSHOT_ID],
+        );
+        assert.equal(Number(snap.unique_relation_set_id), ids.P3.UNIQUE_RELATION_SET_ID);
+
+        const idem = await dbHelper.fetchRows(
+          pool,
+          'SELECT scope, scope_key, idem_key FROM idempotency_records',
+        );
+        assert.deepEqual(
+          idem.map((r) => `${r.scope}/${r.scope_key}/${r.idem_key}`),
+          [`RELATION_ADJUDICATION/${ids.MAIN.TASK_DOCUMENT_ID}/${ids.P3.FINAL_IDEM_KEY}`],
+        );
+
+        const items = await dbHelper.fetchRows(
+          pool,
+          'SELECT action, reason FROM adjudication_items WHERE adjudication_id = ? ORDER BY id',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.deepEqual(items.map((i) => i.action), [...ids.P3.FINAL_ITEM_ACTIONS]);
+        assert.deepEqual(
+          items.filter((i) => i.reason !== null),
+          [],
+          'AUTO_PASS 条目不得携带 reason（chk_item_autopass）',
+        );
+
+        const audits = await dbHelper.fetchRows(pool, 'SELECT event_type, action, result FROM audit_logs');
+        assert.deepEqual(
+          audits.map((a) => `${a.event_type}/${a.action}/${a.result}`),
+          ['RELATION_ADJUDICATION/relation.adjudication.submit/SUCCESS'],
+        );
+
+        const layouts = await dbHelper.fetchRows(
+          pool,
+          "SELECT owner_type, owner_id FROM diagram_layouts ORDER BY owner_type",
+        );
+        assert.deepEqual(
+          layouts.map((l) => `${l.owner_type}#${l.owner_id}`),
+          [`UNIQUE_RELATION_SET#${ids.P3.UNIQUE_RELATION_SET_ID}`],
+        );
+      });
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+
+  test('c_tc_uc12_revision：BR-82 修订终态 #3 SUPERSEDED/#4 FORMED、#201–#205、修订映射 5 行、#702/#901、K7、审计 4 行', async () => {
+    await fixtures.setupVariant(ids.P3_VARIANTS.REVISION);
+    try {
+      await withPool(async (pool) => {
+        assertCounts(await countAll(pool), P3_VARIANT_COUNTS.revision, 'c_tc_uc12_revision');
+        assert.equal(await dbHelper.countRows(pool, 'audit_logs'), ids.P3.REVISION_AUDIT_ROWS);
+        assert.equal(
+          await dbHelper.countRows(pool, 'unique_proposition_revisions'),
+          ids.P3.REVISION_MAPPING_ROWS,
+        );
+
+        const sets = await dbHelper.fetchRows(
+          pool,
+          'SELECT id, status, revision_no, supersedes_set_id FROM unique_proposition_sets ORDER BY id',
+        );
+        assert.deepEqual(
+          sets.map((s) => `${s.id}:${s.status}:${s.revision_no}:${s.supersedes_set_id}`),
+          [
+            `${ids.P3.REVISION_BASE_SET_ID}:SUPERSEDED:1:null`,
+            `${ids.P3.REVISION_SET_ID}:FORMED:2:${ids.P3.REVISION_BASE_SET_ID}`,
+          ],
+          '修订后 #3 保留为 SUPERSEDED，#4 为 FORM（revision_no=2）',
+        );
+
+        const up4 = await dbHelper.fetchRows(
+          pool,
+          'SELECT id, prop_code FROM unique_propositions WHERE unique_proposition_set_id = ? ORDER BY id',
+          [ids.P3.REVISION_SET_ID],
+        );
+        assert.deepEqual(up4.map((p) => Number(p.id)), [...ids.P3.REVISION_UNIQUE_PROPOSITION_IDS]);
+        const [relabeled] = await dbHelper.fetchRows(
+          pool,
+          'SELECT provenance FROM unique_propositions WHERE id = ?',
+          [ids.P3.REVISION_RELABELED_PROPOSITION_ID],
+        );
+        assert.equal(relabeled.provenance, 'RELABELED');
+
+        const revs = await dbHelper.fetchRows(
+          pool,
+          'SELECT from_proposition_id, to_proposition_id, action FROM unique_proposition_revisions ORDER BY from_proposition_id',
+        );
+        assert.deepEqual(
+          revs.map((r) => `${r.from_proposition_id}->${r.to_proposition_id}:${r.action}`),
+          [
+            '101->201:KEPT',
+            '102->202:RELABELED',
+            '103->203:KEPT',
+            '104->204:KEPT',
+            '105->205:KEPT',
+          ],
+        );
+
+        const rels = await dbHelper.fetchRows(
+          pool,
+          'SELECT id, status, dedup_key, active_dedup_key FROM relations ORDER BY id',
+        );
+        const byId = new Map(rels.map((r) => [Number(r.id), r]));
+        assert.equal(byId.get(301).status, 'ACTIVE', '#301 修订后已清零待重标（ACTIVE）');
+        assert.equal(byId.get(303).status, 'ACTIVE', '#303 修订后已清零待重标（ACTIVE）');
+        assert.equal(byId.get(311).status, 'REJECTED', '#311（版本 #32 的 S|p1|p2）已 REJECTED');
+        assert.equal(byId.get(311).active_dedup_key, null, '#311 active_dedup_key 应为 NULL（生成列）');
+        assert.equal(byId.get(302).status, 'ACTIVE');
+        assert.equal(byId.get(302).dedup_key, 'A|p3|r1', '#302 键在修订中不变');
+        assert.equal(byId.get(312).status, 'ACTIVE');
+        assert.equal(byId.get(312).dedup_key, 'A|p3|p4', '#312 的键在修订中不变');
+
+        const [urs] = await dbHelper.fetchRows(
+          pool,
+          'SELECT status, unique_proposition_set_id FROM unique_relation_sets WHERE id = ?',
+          [ids.P3.REVISION_UNIQUE_RELATION_SET_ID],
+        );
+        assert.equal(urs.status, 'FORMED');
+        assert.equal(Number(urs.unique_proposition_set_id), ids.P3.REVISION_SET_ID, '修订终态关系集基线为 #4');
+
+        const eps = await dbHelper.fetchRows(
+          pool,
+          'SELECT baseline_prop_set_id, unique_proposition_id, child_unique_relation_id FROM unique_relation_endpoints',
+        );
+        assert.equal(eps.length, 7);
+        for (const ep of eps) {
+          assert.equal(Number(ep.baseline_prop_set_id), ids.P3.REVISION_SET_ID, '端点 baseline_prop_set_id 应为 #4');
+        }
+        const epPropIds = eps.filter((ep) => ep.unique_proposition_id !== null).map((ep) => Number(ep.unique_proposition_id));
+        assert.equal(epPropIds.length, 6);
+        for (const id of epPropIds) {
+          assert.ok(ids.P3.REVISION_UNIQUE_PROPOSITION_IDS.includes(id), `端点命题应属 #201–#205，实际 ${id}`);
+        }
+
+        const [td] = await dbHelper.fetchRows(
+          pool,
+          'SELECT doc_state, version, active_unique_prop_set_id, active_unique_rel_set_id FROM task_documents WHERE id = ?',
+          [ids.MAIN.TASK_DOCUMENT_ID],
+        );
+        assert.equal(td.doc_state, 'ADJUDICATED');
+        assert.equal(Number(td.version), 10);
+        assert.equal(Number(td.active_unique_prop_set_id), ids.P3.REVISION_SET_ID);
+        assert.equal(Number(td.active_unique_rel_set_id), ids.P3.REVISION_UNIQUE_RELATION_SET_ID);
+
+        const [adj] = await dbHelper.fetchRows(
+          pool,
+          'SELECT status, version, unique_proposition_set_id, unique_relation_set_id FROM adjudications WHERE id = ?',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.equal(adj.status, 'SUBMITTED');
+        assert.equal(Number(adj.version), 3);
+        assert.equal(Number(adj.unique_proposition_set_id), ids.P3.REVISION_SET_ID);
+        assert.equal(Number(adj.unique_relation_set_id), ids.P3.REVISION_UNIQUE_RELATION_SET_ID);
+
+        const items = await dbHelper.fetchRows(
+          pool,
+          'SELECT action, reason FROM adjudication_items WHERE adjudication_id = ? ORDER BY id',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.deepEqual(items.map((i) => i.action), [...ids.P3.REVISION_ITEM_ACTIONS]);
+        for (const item of items) {
+          assert.ok(
+            String(item.reason || '').trim().length >= 10,
+            `非 AUTO_PASS 条目理由须 ≥10 字（实际 "${item.reason}"）`,
+          );
+        }
+
+        const audits = await dbHelper.fetchRows(pool, 'SELECT event_type, action, result FROM audit_logs ORDER BY id');
+        assert.deepEqual(
+          audits.map((a) => `${a.event_type}/${a.action}/${a.result}`),
+          [
+            'RELATION_ADJUDICATION/relation.adjudication.revise-propositions/SUCCESS',
+            'RELATION_ADJUDICATION/relation.adjudication.rejected/REJECTED',
+            'RELATION_ADJUDICATION/relation.adjudication.draft/SUCCESS',
+            'RELATION_ADJUDICATION/relation.adjudication.submit/SUCCESS',
+          ],
+        );
+
+        const idem = await dbHelper.fetchRows(pool, 'SELECT scope, scope_key, idem_key FROM idempotency_records');
+        assert.deepEqual(
+          idem.map((r) => `${r.scope}/${r.scope_key}/${r.idem_key}`),
+          [`RELATION_ADJUDICATION/${ids.MAIN.TASK_DOCUMENT_ID}/${ids.P3.REVISION_IDEM_KEY}`],
+        );
+
+        const [snap] = await dbHelper.fetchRows(
+          pool,
+          'SELECT unique_proposition_set_id, unique_relation_set_id FROM export_snapshots WHERE id = ?',
+          [ids.P3.SNAPSHOT_ID],
+        );
+        assert.equal(Number(snap.unique_proposition_set_id), ids.P3.REVISION_SET_ID);
+        assert.equal(Number(snap.unique_relation_set_id), ids.P3.REVISION_UNIQUE_RELATION_SET_ID);
+      });
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+
+  test('c_tc_uc12_role_cycle：仅 BR-87 相关的 3 命题闭环（无孤立节点、无结果集/快照/幂等行）', async () => {
+    await fixtures.setupVariant(ids.P3_VARIANTS.ROLE_CYCLE);
+    try {
+      await withPool(async (pool) => {
+        assertCounts(await countAll(pool), P3_VARIANT_COUNTS.role_cycle, 'c_tc_uc12_role_cycle');
+        assert.equal(await dbHelper.countRows(pool, 'audit_logs'), 0);
+        assert.equal(await dbHelper.countRows(pool, 'unique_proposition_revisions'), 0);
+
+        const ups = await dbHelper.fetchRows(
+          pool,
+          'SELECT id FROM unique_propositions WHERE unique_proposition_set_id = ? ORDER BY id',
+          [ids.MAIN.PROPOSITION_SET_ID],
+        );
+        assert.deepEqual(ups.map((p) => Number(p.id)), [...ids.P3.ROLE_CYCLE_PROPOSITION_IDS]);
+
+        const rels = await dbHelper.fetchRows(
+          pool,
+          'SELECT annotation_version_id, rel_code, type_code, dedup_key FROM relations WHERE annotation_version_id = 31 ORDER BY id',
+        );
+        assert.deepEqual(
+          rels.map((r) => `${r.rel_code}:${r.dedup_key}`),
+          ['r1:A|p1|p2', 'r2:S|p2|p3', 'r3:S|p3|p1'],
+          'p1→p2→p3→p1 角色图闭环（两版本各自成环）',
+        );
+        assert.deepEqual(
+          rels.map((r) => r.dedup_key),
+          [...ids.P3.ROLE_CYCLE_RELATION_KEYS],
+        );
+
+        const [td] = await dbHelper.fetchRows(
+          pool,
+          'SELECT doc_state, version, active_unique_rel_set_id FROM task_documents WHERE id = ?',
+          [ids.MAIN.TASK_DOCUMENT_ID],
+        );
+        assert.equal(td.doc_state, 'RELATION_ADJUDICATING');
+        assert.equal(Number(td.version), 8);
+        assert.equal(td.active_unique_rel_set_id, null);
+        const [task] = await dbHelper.fetchRows(pool, 'SELECT status FROM tasks WHERE id = ?', [ids.MAIN.TASK_ID]);
+        assert.equal(task.status, 'PENDING_RELATION_ADJUDICATION');
+
+        const [adj] = await dbHelper.fetchRows(
+          pool,
+          'SELECT stage, status, version FROM adjudications WHERE id = ?',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.equal(adj.stage, 'RELATION');
+        assert.equal(adj.status, 'DRAFT');
+        assert.equal(Number(adj.version), 1);
+
+        const [layout] = await dbHelper.fetchRows(
+          pool,
+          "SELECT layout_json FROM diagram_layouts WHERE owner_type = 'ADJUDICATION_DRAFT' AND owner_id = ?",
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        const layoutJson = typeof layout.layout_json === 'string' ? JSON.parse(layout.layout_json) : layout.layout_json;
+        assert.equal(layoutJson.nodes.length, 6, '草稿布局 3 命题图元 + 3 关系图元（无孤立节点）');
+        assert.equal(layoutJson.edges.length, 6);
+      });
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+
+  test('c_tc_uc12_empty_relations：关系候选集为空（relations 0 行）、#55 DRAFT、布局 5 命题图元 0 关系图元', async () => {
+    await fixtures.setupVariant(ids.P3_VARIANTS.EMPTY_RELATIONS);
+    try {
+      await withPool(async (pool) => {
+        assertCounts(await countAll(pool), P3_VARIANT_COUNTS.empty_relations, 'c_tc_uc12_empty_relations');
+        assert.equal(await dbHelper.countRows(pool, 'audit_logs'), 0);
+
+        const av = await dbHelper.fetchRows(
+          pool,
+          "SELECT id, status, unique_proposition_set_id FROM annotation_versions WHERE stage = 'RELATION' ORDER BY id",
+        );
+        assert.deepEqual(
+          av.map((r) => `${r.id}:${r.status}`),
+          ['31:SUBMITTED', '32:SUBMITTED'],
+          '关系版本均已 SUBMITTED 但无 relations 行（空关系候选）',
+        );
+
+        const [adj] = await dbHelper.fetchRows(
+          pool,
+          'SELECT status, version, declare_no_relation, no_relation_reason FROM adjudications WHERE id = ?',
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        assert.equal(adj.status, 'DRAFT');
+        assert.equal(Number(adj.version), 1);
+        assert.equal(Number(adj.declare_no_relation), 0);
+        assert.equal(adj.no_relation_reason, null);
+
+        const [td] = await dbHelper.fetchRows(
+          pool,
+          'SELECT doc_state, version, active_unique_rel_set_id FROM task_documents WHERE id = ?',
+          [ids.MAIN.TASK_DOCUMENT_ID],
+        );
+        assert.equal(td.doc_state, 'RELATION_ADJUDICATING');
+        assert.equal(Number(td.version), 8);
+        assert.equal(td.active_unique_rel_set_id, null);
+
+        const [layout] = await dbHelper.fetchRows(
+          pool,
+          "SELECT layout_json FROM diagram_layouts WHERE owner_type = 'ADJUDICATION_DRAFT' AND owner_id = ?",
+          [ids.MAIN.DRAFT_ADJUDICATION_ID],
+        );
+        const layoutJson = typeof layout.layout_json === 'string' ? JSON.parse(layout.layout_json) : layout.layout_json;
+        assert.equal(layoutJson.nodes.length, 5, '草稿布局应为 5 命题图元 + 0 关系图元');
+        assert.equal(layoutJson.edges.length, 0);
+      });
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+
+  test('loader 拒绝未知变体名（不静默回落到基线）', () => {
+    assert.throws(
+      () => fixtures.normalizeVariant('nope'),
+      /未知 P3 夹具变体/,
+      '未知变体名应直接抛 ConfigError（避免误加载基线）',
+    );
+  });
+
+  test('变体与基线互不叠加：setupVariant 后不含基线 A′/B 的独立链（tasks #90 / task_documents #45）', async () => {
+    await fixtures.setupVariant(ids.P3_VARIANTS.FINAL);
+    try {
+      await withPool(async (pool) => {
+        assert.equal(await dbHelper.countRows(pool, 'tasks', 'id = 90'), 0, 'P3 变体不应含基线 A′/B 的 task #90');
+        assert.equal(
+          await dbHelper.countRows(pool, 'task_documents', 'id = 45'),
+          0,
+          'P3 变体不应含基线 A′/B 的 task_document #45',
+        );
+        assert.equal(await dbHelper.countRows(pool, 'tasks', 'id = ?', [ids.MAIN.TASK_ID]), 1);
+      });
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+});
+
 describe('基线夹具 loader：cleanup 与独立性', () => {
   test('cleanup() 后仅余 schema + seed（27 表、业务表 0 行、种子完好）', async () => {
     await fixtures.setup('C');

@@ -336,3 +336,62 @@ test('已裁定后新 key：幂等未命中 → 状态守卫 409 CONFLICT_STATE_
     await h.cleanup();
   }
 });
+
+/* ==========================================================================
+ * P3 追加：EXPORT scope（scopeKey=String(taskId)）幂等与异 hash 复用
+ * ========================================================================== */
+
+test('EXPORT 幂等：同 key 同 payload 重放 → 200 replayed:true 且**不新增** exports 行（与「新 key 重复导出」不同）', async () => {
+  await h.setupVariant(ids.P3_VARIANTS.FINAL);
+  try {
+    const token = await h.loginAs(ids.USERS.CREATOR);
+    const exportPath = '/tasks/88/exports';
+
+    const first = await h.request({
+      method: 'POST',
+      path: exportPath,
+      token,
+      headers: { 'Idempotency-Key': 'EK1' },
+      body: { idempotencyKey: 'EK1', format: 'JSON' },
+    });
+    const vo1 = A.assertOkEnvelope(first);
+    assert.equal(vo1.replayed, false);
+    assert.equal(await h.count('exports'), 1, '首次导出新增 1 行 exports');
+    const idemRows = await h.rows('SELECT scope, scope_key, idem_key, request_hash FROM idempotency_records ORDER BY id');
+    const exportIdem = idemRows.filter((r) => r.scope === 'EXPORT');
+    assert.equal(exportIdem.length, 1, 'EXPORT 幂等 1 行');
+    assert.equal(exportIdem[0].scope_key, '88', 'EXPORT scopeKey 应为 String(taskId)');
+    assert.equal(exportIdem[0].idem_key, 'EK1');
+    assert.match(String(exportIdem[0].request_hash), /^[0-9a-f]{64}$/);
+
+    const auditBase = await h.auditMaxId();
+    const replay = await h.request({
+      method: 'POST',
+      path: exportPath,
+      token,
+      headers: { 'Idempotency-Key': 'EK1' },
+      body: { idempotencyKey: 'EK1', format: 'JSON' },
+    });
+    const vo2 = A.assertOkEnvelope(replay);
+    assert.equal(vo2.replayed, true, '同 key 同 payload 重放应 replayed:true');
+    assert.equal(Number(vo2.exportId), Number(vo1.exportId), '幂等重放返回同一 exportId');
+    assert.equal(await h.count('exports'), 1, '幂等重放**不新增** exports 行（区别于新 key 的重复导出）');
+    await h.expectAuditDelta(auditBase, 0, 'EXPORT 幂等重放不新增审计');
+
+    // 同 key 异 payload（format 不同）→ 409 CONFLICT_IDEMPOTENCY_KEY_REUSED
+    const auditConflict = await h.auditMaxId();
+    const conflict = await h.request({
+      method: 'POST',
+      path: exportPath,
+      token,
+      headers: { 'Idempotency-Key': 'EK1' },
+      body: { idempotencyKey: 'EK1', format: 'SVG' },
+    });
+    A.assertErrorEnvelope(conflict, { status: 409, bizCode: 'CONFLICT_IDEMPOTENCY_KEY_REUSED' });
+    assert.equal(await h.count('exports'), 1, '异 hash 409 不得新增 exports 行');
+    const conflictAudits = await h.expectAuditDelta(auditConflict, 1, 'EXPORT 异 hash 409 审计');
+    A.assertAuditRow(conflictAudits[0], { eventType: 'EXPORT', result: 'DENIED' });
+  } finally {
+    await h.cleanup();
+  }
+});

@@ -1,102 +1,46 @@
 'use strict';
 
 /**
- * tests/e2e/uc12/TC-UC12-15.test.js —— TC-UC12-15 已裁定后只读 / 同 key 重放（L3 HTTP + DB）
+ * tests/e2e/uc12/TC-UC12-15.test.js —— TC-UC12-15 已裁定后只读 / 新键 409 / 原键重放（L3 HTTP + DB）
  *
- * 依据：设计文档 v1.1 表 7-1（TC-UC12-15）；docs/specs/qa-verify.md §2.3 TC 表、§2.4.4（TC-15 承接 TC-UC12-03 终态，
- *      以显式串行 HTTP 前置重建）、§2.5-A/C/D/E；docs/specs/backend-modules.md §3.4、§3.6（workspace 只读不写审计）。
+ * 依据：设计文档 v1.1 表 7-1（TC-UC12-15）；docs/specs/qa-verify.md §2.3 TC 表、§2.4.4（TC-15 承接 TC-UC12-03
+ *      终态，以 `c_tc_uc12_*` 夹具显式重建）、§2.5-A/C/D/E（统一信封、审计映射、VO、幂等）。
  *
- * 前置（承接 TC-UC12-03 终态；P3 夹具 c_tc_uc12_* 未交付 → 以串行 HTTP 重建，GAP-014）：
- *   基线 B（#55 DRAFT v1、td#42 v8、#31/#32 SUBMITTED、#55 草稿布局）→ 裁定人 #21 POST …/relation-adjudication/submit
- *   （K1，baseVersion:1，basedOnVersionIds:[31,32]，items：三候选关系 ADOPT 到 #31 版本）。
- *   终态：doc_state='ADJUDICATED'、td.version=9、unique_relation_sets 1 行、export_snapshots 1 行、idempotency 1 行。
- *   ⚠ 基线 B 未强制 unique_relation_sets/export_snapshots 的自增起点，故结果集/快照 id 以首次提交返回值为准
- *     （表 7-1 的 #701/#901 依赖 P3 夹具 c_tc_uc12_*，见 GAP-014）；断言语义不降低。
+ * 前置（承接 TC-UC12-03 终态）：**P3 自包含夹具 `c_tc_uc12_final.sql`**（`00_seed_base.sql` + 该变体，不叠加基线）：
+ *   td#42 `ADJUDICATED` v9、tasks#88 `ADJUDICATED`、`unique_relation_sets #701`（FORMED）、`unique_relations #711–#713`、
+ *   7 条端点（含 `#712` 嵌套 → `#711`）、`export_snapshots #901`、`adjudications #55` `SUBMITTED` v2、
+ *   `idempotency_records` 1 行（`K1`）。
  *
  * 步骤（表 7-1）：
- *   ① GET …/relation-adjudication/workspace（operator #21）→ 200 editable:false、snapshotId=首次快照；
+ *   ① GET …/relation-adjudication/workspace（operator #21）→ 200 `editable:false`、`snapshotId:#901`；
  *      只读：无业务写入、不写审计、不写幂等；
- *   ② POST …/submit（新 key K2）→ 409 CONFLICT_STATE_DOCUMENT_LOCKED；无写入、审计 DENIED；
- *   ③ POST …/submit（原 key K1 同 payload）→ 200 replayed:true；无新增业务行/幂等/审计。
+ *   ② POST …/submit（新 key K2）→ 409 `CONFLICT_STATE_DOCUMENT_LOCKED`；无写入、审计 DENIED +1
+ *      （`RELATION_ADJUDICATION/relation.adjudication.rejected`）；
+ *   ③ POST …/submit（原 key K1 同 payload）→ 200 `replayed:true`；无新增业务行（唯一关系集/快照/幂等各仍 1 行）、
+ *      不新增审计。
+ *
+ * 夹具口径（database/reports/p3_grants_fixtures.md §4 第 6 条）：`c_tc_uc12_final.sql` 的
+ *   `idempotency_records.request_hash` 是固定占位 64 hex；为做「同键重放 `replayed:true`」，本用例以 TC 专有
+ *   参数化 SQL 把该占位值覆写为**本次请求**的 `sha256(canonicalStringify({operatorId,taskId,documentId,cmd}))`
+ *   （公式复述见 `tests/helpers/adjudication.js`，不 require server 模块）。夹具的 `result_json` 只含 6 个终态字段
+ *   （`uniqueRelationSetId/snapshotId/relationCount/docStatus/taskStatus/replayed`），故重放响应按这 6 字段断言，
+ *   不对夹具未提供的字段（`snapshotHash`/`adjudicatedAt` 等）臆造断言。
  */
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createCaseHarness } = require('../../helpers/case');
+const adj = require('../../helpers/adjudication');
 
 const h = createCaseHarness();
 const A = h.A;
 const ids = h.ids;
 
-const WORKSPACE_PATH = '/tasks/88/documents/1/relation-adjudication/workspace';
-const SUBMIT_PATH = '/tasks/88/documents/1/relation-adjudication/submit';
+const { relationWorkspace: WORKSPACE_PATH, relationSubmit: SUBMIT_PATH } = adj.MAIN_PATHS;
 
-// 终态关系载荷（AdjudicationItemInput.valueJson 可选对象，表 6-4b）：3 条关系 S(p1,p2)、A(p3,r1)、J(p2,p4,p5)。
-// 注：ADOPT/AUTO_PASS 不带 valueJson.relation 的候选解析已由 backend 支持（GAP-023 CLOSED）；本 TC 聚焦
-// 「已裁定后只读/重放」判据，条目沿用显式 valueJson 形式（表 7-1 的 ADOPT-only 写法由 integration E12 用例覆盖）。
-const ITEMS = [
-  {
-    itemType: 'RELATION',
-    targetKey: 'S|p1|p2',
-    action: 'ADOPT',
-    adoptedVersionId: 31,
-    reason: '核对一致，采纳版本31',
-    valueJson: {
-      relation: {
-        typeCode: 'S',
-        endpoints: [
-          { kind: 'PROPOSITION', ref: 'p1' },
-          { kind: 'PROPOSITION', ref: 'p2' },
-        ],
-      },
-    },
-  },
-  {
-    itemType: 'RELATION',
-    targetKey: 'A|p3|r1',
-    action: 'ADOPT',
-    adoptedVersionId: 31,
-    reason: '核对一致，采纳版本31',
-    valueJson: {
-      relation: {
-        typeCode: 'A',
-        endpoints: [
-          { kind: 'PROPOSITION', ref: 'p3' },
-          { kind: 'RELATION', ref: 'r1' },
-        ],
-      },
-    },
-  },
-  {
-    itemType: 'RELATION',
-    targetKey: 'J|p2|p4|p5',
-    action: 'ADOPT',
-    adoptedVersionId: 31,
-    reason: '核对一致，采纳版本31',
-    valueJson: {
-      relation: {
-        typeCode: 'J',
-        endpoints: [
-          { kind: 'PROPOSITION', ref: 'p2' },
-          { kind: 'PROPOSITION', ref: 'p4' },
-          { kind: 'PROPOSITION', ref: 'p5' },
-        ],
-      },
-    },
-  },
-];
-
-function submitBody(key) {
-  return {
-    idempotencyKey: key,
-    baseVersion: 1,
-    basedOnVersionIds: [31, 32],
-    expectedDocVersion: 8,
-    items: ITEMS,
-    declareNoRelation: false,
-  };
-}
+/** 承接 TC-03 终态的提交载荷（K1；与夹具 `idempotency_records.idem_key='K1'` 对应）。 */
+const SUBMIT_BODY = adj.relationSubmitBody({ idempotencyKey: 'K1' });
 
 async function resultCounts() {
   return {
@@ -111,84 +55,97 @@ async function resultCounts() {
 before(() => h.start());
 after(() => h.stop());
 
-test('TC-UC12-15 已裁定后：workspace 只读(editable:false) / 新 key 409 DOCUMENT_LOCKED / 原 key 重放 replayed:true', async () => {
-  await h.setup('B');
+test('TC-UC12-15 已裁定后：workspace 只读（editable:false / snapshotId #901）/ 新 key 409 DOCUMENT_LOCKED / 原 key 重放 replayed:true', async () => {
+  await h.setupVariant(ids.P3_VARIANTS.FINAL);
   try {
     const token = await h.loginAs(ids.USERS.ADJUDICATOR);
 
-    // 前置：承接 TC-UC12-03 终态（串行 HTTP 重建）
-    const first = await h.request({
-      method: 'POST',
-      path: SUBMIT_PATH,
-      token,
-      headers: { 'Idempotency-Key': 'K1' },
-      body: submitBody('K1'),
-    });
-    const vo1 = A.assertOkEnvelope(first);
-    assert.equal(vo1.replayed, false, '首次提交 replayed:false');
-    assert.equal(vo1.docStatus, 'ADJUDICATED');
-    assert.equal(Number(vo1.relationCount), 3);
-    assert.equal(Number(vo1.docVersion), 9, '终态 task_documents.version 应为 9（v8+1）');
-    A.assertRelationAdjudicationResultVO(vo1, { relationCount: 3, docStatus: 'ADJUDICATED', replayed: false, docVersion: 9 });
-    const snapshotId = Number(vo1.snapshotId);
-    const uniqueRelationSetId = Number(vo1.uniqueRelationSetId);
-    assert.ok(snapshotId > 0 && uniqueRelationSetId > 0, '结果集/快照 id 应为正整数');
+    /* ---------- 前置：确认承接 TC-UC12-03 终态（夹具固定 id） ---------- */
+    const [td0] = await h.rows('SELECT doc_state, version, active_unique_rel_set_id FROM task_documents WHERE id = 42');
+    assert.equal(td0.doc_state, 'ADJUDICATED');
+    assert.equal(Number(td0.version), 9);
+    assert.equal(Number(td0.active_unique_rel_set_id), ids.P3.UNIQUE_RELATION_SET_ID);
+    const counts0 = await resultCounts();
+    assert.deepEqual(counts0, { sets: 1, uniqueRelations: 3, uniqueEndpoints: 7, snapshots: 1, idempotency: 1 });
 
-    const countsAfterSubmit = await resultCounts();
-    assert.equal(countsAfterSubmit.sets, 1, '唯一关系集 1 行');
-    assert.equal(countsAfterSubmit.snapshots, 1, '快照 1 行');
-    assert.equal(countsAfterSubmit.idempotency, 1, '幂等 1 行');
-    const [td] = await h.rows('SELECT doc_state, version, active_unique_rel_set_id FROM task_documents WHERE id = 42');
-    assert.equal(td.doc_state, 'ADJUDICATED');
-    assert.equal(Number(td.version), 9);
-    assert.equal(Number(td.active_unique_rel_set_id), uniqueRelationSetId, 'td.active_unique_rel_set_id 应指向结果集');
-    const [task] = await h.rows('SELECT status FROM tasks WHERE id = 88');
-    assert.equal(task.status, 'ADJUDICATED');
-
-    // ① GET workspace：200 editable:false、snapshotId=快照；只读无写入/无审计/无幂等
+    /* ---------- ① workspace 只读 ---------- */
     const audit1 = await h.auditMaxId();
     const ws = await h.request({ method: 'GET', path: WORKSPACE_PATH, token });
     const wsData = A.assertOkEnvelope(ws);
     assert.equal(wsData.editable, false, '已裁定 workspace editable 应为 false');
-    assert.equal(Number(wsData.snapshotId), snapshotId, 'workspace.snapshotId 应等于首次快照 id');
-    await h.expectAuditDelta(audit1, 0, '已裁定 workspace 只读不写审计');
-    assert.deepEqual(await resultCounts(), countsAfterSubmit, 'workspace 只读不得新增任何业务行');
+    assert.equal(Number(wsData.snapshotId), ids.P3.SNAPSHOT_ID, 'workspace.snapshotId 应为 #901');
+    assert.equal(wsData.docState, 'ADJUDICATED');
+    assert.equal(Number(wsData.docVersion), 9);
+    assert.ok(wsData.adjudicatedAt, '已裁定 workspace 应给 adjudicatedAt');
+    assert.equal(
+      Number(wsData.uniquePropositionSet && wsData.uniquePropositionSet.id),
+      ids.MAIN.PROPOSITION_SET_ID,
+      'workspace.uniquePropositionSet.id 应为 #3',
+    );
 
-    // ② POST submit（新 key K2）→ 409 CONFLICT_STATE_DOCUMENT_LOCKED；无写入、审计 DENIED
+    await h.expectAuditDelta(audit1, 0, '① 已裁定 workspace 只读不写审计');
+    assert.deepEqual(await resultCounts(), counts0, '① workspace 只读不得新增任何业务行');
+    const [col1] = await h.rows('SELECT Count(*) AS c FROM idempotency_records WHERE idem_key = ?', ['K1']);
+    assert.equal(Number(col1.c), 1, '① 只读不新增幂等行');
+
+    /* ---------- ② 新 key K2 → 409 CONFLICT_STATE_DOCUMENT_LOCKED ---------- */
     const audit2 = await h.auditMaxId();
-    const blocked = await h.request({
+    const locked = await h.request({
       method: 'POST',
       path: SUBMIT_PATH,
       token,
-      headers: { 'Idempotency-Key': 'K2' },
-      body: submitBody('K2'),
+      headers: adj.idemHeaders('K2'),
+      body: adj.relationSubmitBody({ idempotencyKey: 'K2', baseVersion: 2 }),
     });
-    A.assertErrorEnvelope(blocked, { status: 409, bizCode: 'CONFLICT_STATE_DOCUMENT_LOCKED' });
-    assert.deepEqual(await resultCounts(), countsAfterSubmit, '409 不得新增任何业务行');
-    const audits2 = await h.expectAuditDelta(audit2, 1, '已裁定后新 key 409 审计');
-    A.assertAuditRow(audits2[0], {
-      eventType: 'RELATION_ADJUDICATION',
-      action: 'relation.adjudication.rejected',
-      result: 'DENIED',
-    });
+    A.assertErrorEnvelope(locked, { status: 409, bizCode: 'CONFLICT_STATE_DOCUMENT_LOCKED' });
+    assert.deepEqual(await resultCounts(), counts0, '② 409 不得新增任何业务行');
+    const audits2 = await h.expectAuditDelta(audit2, 1, '② 已裁定后新 key 409 审计');
+    A.assertAuditRow(
+      audits2[0],
+      A.expectedAuditOutcome({
+        endpointKey: 'relation-adjudication:submit',
+        httpStatus: 409,
+        bizCode: 'CONFLICT_STATE_DOCUMENT_LOCKED',
+      }),
+    );
+    assert.equal(audits2[0].event_type, 'RELATION_ADJUDICATION');
+    assert.equal(audits2[0].action, 'relation.adjudication.rejected');
+    assert.equal(audits2[0].result, 'DENIED');
+    assert.equal(audits2[0].trace_id, locked.body.traceId);
 
-    // ③ 原 key K1 同 payload 重放 → 200 replayed:true；无新增行、不新增审计
+    /* ---------- ③ 原 key K1 同 payload 重放 → 200 replayed:true ---------- */
+    // 夹具占位 hash → 覆写为本次请求的实际 request_hash（不改 other 列、不改 result_json）
+    const actualHash = adj.requestHash({
+      operatorId: ids.USERS.ADJUDICATOR,
+      taskId: adj.MAIN.TASK_ID,
+      documentId: adj.MAIN.DOCUMENT_ID,
+      cmd: SUBMIT_BODY,
+    });
+    await h.applySql(
+      `UPDATE idempotency_records SET request_hash = '${actualHash}' WHERE scope = 'RELATION_ADJUDICATION' AND scope_key = '42' AND idem_key = 'K1';`,
+    );
+
     const audit3 = await h.auditMaxId();
     const replay = await h.request({
       method: 'POST',
       path: SUBMIT_PATH,
       token,
-      headers: { 'Idempotency-Key': 'K1' },
-      body: submitBody('K1'),
+      headers: adj.idemHeaders('K1'),
+      body: SUBMIT_BODY,
     });
-    const vo2 = A.assertOkEnvelope(replay);
-    assert.equal(vo2.replayed, true, '同 key 同 payload 重放应 replayed:true');
-    for (const key of Object.keys(vo1)) {
-      if (key === 'replayed') continue;
-      assert.deepEqual(vo2[key], vo1[key], `重放 data.${key} 应与首次逐字段一致`);
-    }
-    await h.expectAuditDelta(audit3, 0, '幂等重放不新增审计');
-    assert.deepEqual(await resultCounts(), countsAfterSubmit, '重放不得新增任何业务行');
+    const vo = A.assertOkEnvelope(replay);
+    assert.equal(vo.replayed, true, '③ 同 key 同 payload 重放应 replayed:true');
+    assert.equal(Number(vo.uniqueRelationSetId), ids.P3.UNIQUE_RELATION_SET_ID, '重放返回 uniqueRelationSetId #701');
+    assert.equal(Number(vo.snapshotId), ids.P3.SNAPSHOT_ID, '重放返回 snapshotId #901');
+    assert.equal(Number(vo.relationCount), 3);
+    assert.equal(vo.docStatus, 'ADJUDICATED');
+    assert.equal(vo.taskStatus, 'ADJUDICATED');
+
+    await h.expectAuditDelta(audit3, 0, '③ 幂等重放不新增审计');
+    assert.deepEqual(await resultCounts(), counts0, '③ 重放不得新增业务行（唯一集/快照/幂等各仍 1 行）');
+    const [tdAfter] = await h.rows('SELECT doc_state, version FROM task_documents WHERE id = 42');
+    assert.equal(tdAfter.doc_state, 'ADJUDICATED');
+    assert.equal(Number(tdAfter.version), 9, '③ 重放不得推进文书版本');
   } finally {
     await h.cleanup();
   }

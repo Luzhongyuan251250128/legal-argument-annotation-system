@@ -61,6 +61,11 @@ function createCaseHarness() {
     return ctx;
   }
 
+  /** 加载自包含 P3 变体夹具（`00_seed_base.sql` + `c_tc_uc12_<variant>.sql`，不叠加基线）。 */
+  async function setupVariant(variant, options) {
+    return setup('C', { ...(options || {}), variant });
+  }
+
   /** 用例收尾：关池（含 server/db 单例池）→ 测试库回到 schema + seed only。 */
   async function cleanup() {
     ctx = null;
@@ -161,6 +166,7 @@ function createCaseHarness() {
   return {
     start,
     setup,
+    setupVariant,
     cleanup,
     stop,
     pool,

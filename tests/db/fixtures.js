@@ -7,8 +7,11 @@
  * 职责：
  *   setup(baseline, {variant, extraFiles}) → 重建测试库（schema_v2.sql，27 表）
  *     → 加载 database/fixtures/00_seed_base.sql → 加载基线 SQL（a.sql / a_prime.sql / b.sql / c_base.sql）
- *     → 可选追加 c_tc_uc12_<variant>.sql 或显式 extraFiles → 回读 users（避免用户名硬编码）
- *     → 返回固定 ID 映射（tests/fixtures/ids.js + 运行时 users）；
+ *     → 回读 users（避免用户名硬编码）→ 返回固定 ID 映射（tests/fixtures/ids.js + 运行时 users）；
+ *   setupVariant(variant, opts) / setup('C', {variant}) → **自包含 P3 变体**：
+ *     只加载 00_seed_base.sql + 单个 c_tc_uc12_<variant>.sql（**不叠加 A/A′/B/C 基线**，见
+ *     database/README.md §11.2 与 database/reports/p3_grants_fixtures.md §4「qa loader」裁决）——
+ *     四个变体自带 documents #1 / tasks #88 / task_documents #42 等全部业务行，叠加基线会撞主键；
  *   applySql(sql) → TC 专有参数化 SQL；
  *   cleanup() → 重建为「schema + seed only」（27 表、业务表 0 行），供每条 TC 结束后清理。
  *
@@ -36,9 +39,32 @@ const BASELINE_FILES = Object.freeze({
   C: ids.FIXTURE_FILES.C_BASE,
 });
 
+/** P3 自包含变体（database/fixtures/c_tc_uc12_<variant>.sql；不叠加基线）。 */
+const P3_VARIANTS = Object.freeze(['final', 'revision', 'role_cycle', 'empty_relations']);
+
 /** 夹具文件禁止出现的语句（违反 database/fixtures 契约时立即拒绝）。 */
 const FORBIDDEN_FIXTURE_SQL =
   /\b(UPDATE|DELETE|ALTER|DROP|TRUNCATE|RENAME|USE|CREATE|GRANT|REVOKE|SET\s+GLOBAL|CALL)\b/i;
+
+/** 归一化 P3 变体名（接受 `final` / `c_tc_uc12_final` / `c_tc_uc12_final.sql`）。 */
+function normalizeVariant(raw) {
+  const value = String(raw === undefined || raw === null ? '' : raw).trim();
+  const prefix = ids.FIXTURE_FILES.C_TC_PREFIX;
+  const stripped = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  const name = stripped.replace(/\.sql$/i, '');
+  if (!P3_VARIANTS.includes(name)) {
+    throw new env.ConfigError(
+      `未知 P3 夹具变体 "${value}"（可用：${P3_VARIANTS.join(' / ')}；对应 database/fixtures/${prefix}<variant>.sql）。`,
+      'UNKNOWN_FIXTURE_VARIANT',
+    );
+  }
+  return name;
+}
+
+/** P3 变体的夹具文件名（`c_tc_uc12_<variant>.sql`）。 */
+function variantFile(variant) {
+  return `${ids.FIXTURE_FILES.C_TC_PREFIX}${normalizeVariant(variant)}.sql`;
+}
 
 function normalizeBaseline(name) {
   const raw = String(name === undefined || name === null ? '' : name).trim();
@@ -110,20 +136,31 @@ async function applySql(sql) {
 }
 
 /**
- * 重建测试库并加载 00_seed_base.sql + 指定基线（+ 可选变体/额外文件）。
- * @param {'A'|'Aprime'|'B'|'C'} baseline
+ * 重建测试库并加载 00_seed_base.sql + 指定基线（+ 可选自包含 P3 变体 / 额外文件）。
+ *
+ * - 传 `variant`：只加载 `00_seed_base.sql` + `c_tc_uc12_<variant>.sql`（**自包含终态，不叠加基线**，
+ *   database/README.md §11.2）；此时 `baseline` 仅作期望记录（缺省 'C'）。
+ * - 传 `extraFiles`：追加加载显式文件（同样为纯数据 INSERT）。
+ *
+ * @param {'A'|'Aprime'|'B'|'C'|null} baseline
  * @param {{variant?: string, extraFiles?: string[], databaseName?: string}} [options]
  */
 async function setup(baseline, options) {
   const opts = options || {};
-  const name = normalizeBaseline(baseline);
+  const variant = opts.variant === undefined || opts.variant === null ? null : normalizeVariant(opts.variant);
+  const name = normalizeBaseline(baseline === undefined || baseline === null ? 'C' : baseline);
   const dbName = env.assertSafeTestDbName(opts.databaseName || env.getDbName());
 
   // 1) 重建测试库（schema_v2.sql + 种子，27 表）
   await bootstrap({ quiet: true, databaseName: dbName });
 
-  const files = [env.FIXTURE_SEED_FILE, BASELINE_FILES[name]];
-  if (opts.variant) files.push(`${ids.FIXTURE_FILES.C_TC_PREFIX}${opts.variant}.sql`);
+  const files = [env.FIXTURE_SEED_FILE];
+  if (variant) {
+    // P3 夹具为自包含终态：**不叠加基线**（叠加会撞主键）
+    files.push(variantFile(variant));
+  } else {
+    files.push(BASELINE_FILES[name]);
+  }
   for (const extra of opts.extraFiles || []) files.push(extra);
 
   const conn = await dbHelper.createMultiStatementConnection(dbName);
@@ -135,6 +172,8 @@ async function setup(baseline, options) {
     const users = await dbHelper.readUsers(conn);
     return {
       baseline: name,
+      variant,
+      selfContained: variant !== null,
       database: dbName,
       files: applied,
       users,
@@ -143,6 +182,11 @@ async function setup(baseline, options) {
   } finally {
     await conn.end().catch(() => {});
   }
+}
+
+/** 加载自包含 P3 变体夹具（`00_seed_base.sql` + `c_tc_uc12_<variant>.sql`，不叠加基线）。 */
+async function setupVariant(variant, options) {
+  return setup('C', { ...(options || {}), variant });
 }
 
 /** 返回固定 ID 映射（常量 + 运行时回读 users）。 */
@@ -184,12 +228,16 @@ async function cleanup(options) {
 module.exports = {
   FIXTURE_DIR,
   BASELINE_FILES,
+  P3_VARIANTS,
   normalizeBaseline,
+  normalizeVariant,
+  variantFile,
   fixturePath,
   assertPureDataFixture,
   applySqlFile,
   applySql,
   setup,
+  setupVariant,
   cleanup,
   buildIds,
 };

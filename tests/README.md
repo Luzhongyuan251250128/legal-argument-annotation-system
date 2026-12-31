@@ -12,7 +12,7 @@
 | MySQL | ≥ 8.0.16，拒绝 MariaDB；`@@sql_mode` 含 `STRICT_TRANS_TABLES`；`charset=utf8mb4` | 本机 `127.0.0.1:3306` = MySQL `26.7.0`（Community Server - GPL）；CI 用 `mysql:8.4` |
 | 测试库 | `TEST_DB_NAME`，默认 `argument_annotator_v2_test`；**必须 `_test` 结尾**，且 ≠ `argument_annotator` / `argument_annotator_v2` / 开发者 `DB_NAME` | 已强校验（`config/env.js`） |
 | DDL 源 | 唯一 `database/schema_v2.sql`（token `argument_annotator_v2` → 测试库名）；默认 27 表；P4 可选缓存 `database/schema_v2_optional_cache.sql` → 28 表 | 已交付 |
-| 夹具 | `database/fixtures/{00_seed_base.sql, a.sql, a_prime.sql, b.sql, c_base.sql}` + `run_constraint_tests.py`（55 例）+ `legacy-docs.sample.json` | 已交付（P3 的 `c_tc_uc12_*.sql` 未交付） |
+| 夹具 | `database/fixtures/{00_seed_base.sql, a.sql, a_prime.sql, b.sql, c_base.sql}` + `run_constraint_tests.py`（55 例）+ `legacy-docs.sample.json`；**P3** 自包含变体 `c_tc_uc12_{final,revision,role_cycle,empty_relations}.sql` | 已交付（**P3 变体按「`00_seed_base.sql` + 单个变体、不叠加基线」加载**，见 `database/README.md` §11.2） |
 
 ### 环境变量（凭据只走环境变量或本地被忽略的 `tests/.env`，仓库内不提交）
 
@@ -36,15 +36,15 @@ npm --prefix tests run db:bootstrap   # 校验服务端与库名 → 重建测�
 npm --prefix tests run db:reset       # 同上（显式 reset 语义）
 
 npm --prefix tests run test:unit        # L1 纯函数（零依赖、不连库；kernel-domain 的 12 个文件落到 tests/unit/**）
-npm --prefix tests run test:db          # L0 DDL 门禁 + 约束边界门禁（spawn db 脚本）+ 基线夹具 loader（串行；需要 MySQL）
-npm --prefix tests run test:integration # L2（P2 起交付）
-npm --prefix tests run test:contract    # L4 静态规则自检（ESLint/depcruise）+ 旧接口 410 分批（P2 起）
-npm --prefix tests run test:e2e         # L3 26 条 TC（P2/P3 起交付）
+npm --prefix tests run test:db          # L0 DDL 门禁 + 约束边界门禁（spawn db 脚本）+ 基线/变体夹具 loader（串行；需要 MySQL）
+npm --prefix tests run test:integration # L2（DocEvent 守卫 / 投影 / 权限 / 幂等 / 审计）
+npm --prefix tests run test:contract    # L4 静态规则自检（ESLint/depcruise）+ 旧接口 410 分批 + /health 与保留路由信封
+npm --prefix tests run test:e2e         # L3 26 条 TC（UC-12 23 条 + UC-11-10 + UC-14-12/13）
 npm --prefix tests run test:frontend    # L5（P4）
 npm --prefix tests run test             # unit → db → integration → contract → e2e 链（缺套件会以「未启用」非 0 退出，不会假绿）
 
-npm --prefix tests run lint            # eslint（tests/ 0 error；server 旧代码 P1 为 warning 基线）
-npm --prefix tests run depcruise       # dependency-cruiser（P1 全部规则 warn/info 只报告）
+npm --prefix tests run lint            # eslint（tests/ 0 error；server 旧代码为 warning 基线）
+npm --prefix tests run depcruise       # dependency-cruiser（P2 起对 modules/kernel/domain 为 error 门禁）
 ```
 
 补充说明：
@@ -63,14 +63,21 @@ npm --prefix tests run depcruise       # dependency-cruiser（P1 全部规则 wa
   未落地时在 `before` 直接抛 `ConfigError [B5/P2][BLOCKED-BACKEND] APP_NOT_EXPORTED`（不 require 旧 app、不 listen、**不连库**）并让全部用例失败（不 skip）。
   每条用例独立 `fixtures.setup(基线)` → `cleanup()`，app 持可重绑定连接池（`helpers/db.js#createResettablePool`）在重建测试库后换绑。
   `test:contract` 的 HTTP 探针/410 用例优先进程内，B5 未落时自动退回独立子进程 `node server/app.js`（随机端口 + `DB_*` 指向测试库）。
-- **P2 实跑现状（2026-12-31 收尾复跑，全部串行）**：`db:bootstrap` exit 0（`tables=27/27`）；`test:unit` 146 pass；
-  `test:db` 35 pass；`test:integration` **38/38 pass**；`test:e2e` **11/11 pass**；`test:contract` **38/38 pass**；
-  `lint` 0 error / 98 warnings（server 旧代码基线）；`depcruise` 0 error / 0 warning / 1 info（94 modules / 158 deps）；
-  `frontend test` 119 pass / 2 todo、`frontend run check` 45 文件 0 失败。P2 初跑的 8 项失败已随 GAP-016③/019/021/022 关闭转绿
-  （逐条证据见 `tests/GAPS.md` §3.3）；P2 仍未关闭项（P3 全量 TC/GAP-014、E04–E09/E13/E15、并发子例、GAP-010 并发测试库风险）见 GAPS §1/§3.4。
-- **`LEGACY_410_BATCHES`**：`server/app.js` 默认空 = 旧接口 410 全部未启用（旧页面可运行）；`server/.env.example` 写入 P2 建议值
-  `task-assign,annotations-write,adjudicate,labels`（P3/P4 批未启用）；`legacy-410.test.js` 显式启用 P2 写批验证 410 形状，
-  另起默认未启用服务验证「不 410（可回退）」，并断言 `.env.example` 建议值与代码默认（GAP-017）。
+- **P3 实跑现状（2026-12-31 P3 最终复核，GAP-024/025 修复后复跑，全部串行）**：`db:bootstrap` exit 0（`tables=27/27`）；
+  `test:unit` 146 pass；`test:db` **41 pass**；`test:integration` **44 pass**（workflow 19，含 E06 重锁回归）；
+  `test:contract` **51 pass**；`test:e2e` **42 pass（26 个 TC 文件，0 skip；含 TC-UC12-13 ⑤ 回归）**；
+  `lint` 0 error / 33 warnings（server 旧代码基线）；`depcruise` 0 error / 0 warning / 1 info（91 modules / 143 deps）；
+  `frontend test` 148 pass / 2 todo、`frontend run check` 55 文件 0 失败。P3 仍开放：GAP-010（并发测试库风险）、
+  GAP-016②/GAP-018（仅文档文案待 docs 回写）；GAP-024（E06）/GAP-025（修订后 ADOPT-only）已随 backend 修复关闭——
+  逐条证据见 `tests/GAPS.md` §4。
+- **P3 变体夹具（自包含）**：`tests/db/fixtures.js#setupVariant(variant)` 或 `setup('C', { variant })` 只加载
+  `00_seed_base.sql` + 单个 `c_tc_uc12_<variant>.sql`（**不叠加 A/A′/B/C 基线**；未知变体名抛 `ConfigError`）。
+  用例内 `h.setupVariant('final')` 即可（`tests/helpers/case.js`）。
+- **`LEGACY_410_BATCHES`**：`server/app.js` 默认空 = 旧接口 410 全部未启用；`server/.env.example` 写入 **P3 建议值（六批）**
+  `task-assign,annotations-write,adjudicate,labels,exports,annotations-read`（P4 `teaching` 未启用）；
+  `legacy-410.test.js` 起两个服务：仅 P2 四批（断言 P3 批 #10–#13 → 404，不提前 410）与六批（断言 #10–#13 逐行 410 形状），
+  另断言 `.env.example` 六批与代码默认（GAP-017）。**#7 `POST /tasks/:id/adjudicate` 已随 P3 删除路由 → 一律 404**
+  （410 清单仍留档，静态核对 10 条替代端点）。
 
 ## 3. 目录与职责
 
@@ -83,20 +90,24 @@ tests/
 ├─ helpers/http.js        子进程 fetch 调用 / 进程内 `loadApp()`+`createSupertestClient`（P2 起，需 B5 导出契约）/
 │                         `startTestServer()`（B5 未落时以子进程 `node server/app.js` 兜底给 L4 契约用）/ `assertInProcessAppReady`
 ├─ helpers/assert.js      断言单一事实源：统一信封 + traceId、审计 (event_type, action, result) 映射、VO/Issue/Report 形状
-├─ helpers/case.js        L2/L3 用例夹具外壳：进程内 app + 可重绑定连接池 + 基线重建 + 审计增量断言
+├─ helpers/case.js        L2/L3 用例夹具外壳：进程内 app + 可重绑定连接池 + 基线/变体重建 + 审计增量断言
+├─ helpers/adjudication.js 裁定类用例的路径/条目载荷常量、`propositionTargetKey` 与幂等 `requestHash` 公式复述（不 require server 模块）
 ├─ db/bootstrap.js        测试库引导（重建 + 建表 + 断表数 + 输出 DDL 源/版本）；CLI：`db:bootstrap` / `db:reset`
 ├─ db/ddl-source.js       DDL 唯一真源读取 + 库名 token 替换 + 表名解析（不维护第二份 DDL）
 ├─ db/bootstrap-guard.test.js  护栏回归：库名强校验 / 服务端版本与 sql_mode / CLI 非 0 退出（不需要连库）
 ├─ db/ddl.test.js         L0：27 表（P4 28 表）与 DDL 双向比对（CHECK/FK/UNIQUE/STORED 生成列）、种子、兼容 token
 ├─ db/constraints.test.js L0 门禁：只 spawn `database/fixtures/run_constraint_tests.py`（不复制约束 SQL）
-├─ db/fixtures.js         夹具 loader：重建 → 00_seed_base + 基线（+ variant/extra）→ 固定 ID + users 回读 → cleanup()
-├─ db/fixtures.test.js    基线 A/A′/B/C 的表 7-0 固定 ID 与行数校验 + cleanup（schema + seed only）
-├─ fixtures/ids.js        固定 ID / 口令常量 / 期望值（唯一维护点；夹具变更由 db 通知后在此同步）
+├─ db/fixtures.js         夹具 loader：重建 → 00_seed_base + 基线；`setupVariant(variant)` → 00_seed_base + 单个 `c_tc_uc12_<variant>.sql`（自包含，不叠加基线）→ 固定 ID + users 回读 → cleanup()
+├─ db/fixtures.test.js    基线 A/A′/B/C（表 7-0 固定 ID 与行数）+ **P3 四变体夹具断言** + cleanup（schema + seed only）
+├─ fixtures/ids.js        固定 ID / 口令常量 / 期望值 / P3 变体期望（唯一维护点；夹具变更由 db 通知后在此同步）
 ├─ unit/{domain,kernel}/  L1：12 个冻结文件由 kernel-domain 落位（qa 只运行/报告，不改其文件与断言）
 ├─ contract/              L4：`static-rules.test.js`（ESLint/depcruise 规则自检）+ `legacy-410.test.js`（BE-Q2 14 行分批与
-│                         replacementEndpoints）+ `http-probe.test.js`（/health、未知路由 404、X-Trace-Id、/exports 分期）
-├─ integration/           L2：`workflow/permission/idempotency/audit.test.js`（HTTP + SQL，需 B5 导出契约）
-├─ e2e/uc12/              L3：P2 范围 TC-UC12-01/07a/07b/08/14a/14b/15（P3 全量 TC 待 c_tc_uc12_* 夹具与接口）
+│                         replacementEndpoints、P2 批 410、P3 批 410/404、#7 已删路由 404、.env.example 六批）+
+│                         `http-probe.test.js`（/health 统一信封、未知路由 404、X-Trace-Id、/exports 静态下线、保留路由信封与 admin 403）
+├─ integration/           L2：`workflow/permission/idempotency/audit.test.js`（HTTP + SQL；DocEvent E01–E15 守卫与投影（含 E06 重锁）、权限、幂等、审计）
+├─ e2e/uc12/              L3：UC-12 全部 23 个 TC 文件（01/02/03/04a/04b/04c/05a/05b/06/07a/07b/08/09/10a/10b/11/12/13/14a/14b/15/16/17）
+├─ e2e/uc11/              L3：`TC-UC11-10.test.js`（命题裁定 14 字段 VO + 映射/指针/幂等/审计）
+├─ e2e/uc14/              L3：`TC-UC14-12.test.js`（导出/重复导出/受控下载/权限/审计）、`TC-UC14-13.test.js`（导出未就绪 + 结果查阅未就绪）
 └─ GAPS.md                缺口清单与阶段实跑记录（qa 唯一维护，列与状态词见 docs/specs/qa-verify.md §6.3）
 ```
 
@@ -105,12 +116,16 @@ tests/
 ## 4. 断言口径要点（实现 vs 断言不一致时只改 `helpers/assert.js` 并记 GAPS，不放宽用例）
 
 - **统一信封**：成功 `200 + {code:0, bizCode:'OK', message, data, traceId}`；失败 `code == HTTP 状态码` + `bizCode` + `message` + `data` + `traceId`；
-  `traceId` 恒为 32 位小写 hex 且与响应头 `X-Trace-Id` 同值。旧保留路由在 P3 前仍是旧信封（`{code,message,data}`，GAP-004）。
+  `traceId` 恒为 32 位小写 hex 且与响应头 `X-Trace-Id` 同值。**P3 起 `/health`、保留路由（`/labels`、`/admin/*`、`/auth/*`）也走统一信封**
+  （GAP-004 已关闭）；未知路由与未启用 410 批次落 kernel 404 `NOT_FOUND_TASK` + `data{method,path}`；`/admin/*` 非管理员 403 `FORBIDDEN_NOT_GUIDE_ADMIN`；
+  `/exports` 静态目录已下线（无 token 401、带 token 404）。
 - **审计**：10 个 `event_type`（9 类业务 + `ACCESS_DENIED`）、4 个 `result`（`SUCCESS/FAILED/DENIED/REJECTED`）；
   统一规则由 `helpers/assert.js#expectedAuditOutcome` 单点实现（401/403→`ACCESS_DENIED/DENIED`；`CONFLICT_PENDING_ITEMS`→业务事件/`REJECTED`；
   422/500→业务事件/`FAILED`；其它 409→业务事件/`DENIED`；成功同事务 `SUCCESS`；标注类除 401/403 外不写业务审计）。
 - **只走 HTTP**：L2/L3 不 `require` `server/modules/**`、`server/routes/**` 及任何 service/repo 内部名；只经 HTTP + SQL 断言测试库。
-- **每条 TC 独立**：从 `database/fixtures/` 的 A/A′/B/C 基线重建（`db/fixtures.js#setup`），结束 `cleanup()` 回到 schema+seed；不跨用例共享连接/状态。
+- **每条 TC 独立**：从 `database/fixtures/` 的 A/A′/B/C 基线或 P3 自包含变体重建（`db/fixtures.js#setup` / `setupVariant`），
+  结束 `cleanup()` 回到 schema+seed；不跨用例共享连接/状态；TC 专有前置差异用 `h.applySql()`（`tests/db/fixtures.js#applySql`）
+  追加参数化 SQL，不复制夹具文件。**P3 变体（`final`/`revision`/`role_cycle`/`empty_relations`）不与基线叠加**。
 - **固定 ID**：以 `tests/fixtures/ids.js` 为唯一来源（`task #88`、`task_document #42`、`document #1`、成员 `#11/#12/#21`、`#31` 仅 C 有成员行、
   草稿 `#55`、C 的 `task #87/#89`、`td #43/#44`、`expert_referrals #71–#74`、P3 `#701/#711–#713/#901/#4/#702`）。
   **`documents #1` 的 `propositions #1001` 区间为 `[4,13)`**（`slice(4,13)==='，被告应当支付欠款'`；R-DB-01 已裁：原 `[4,12)` 只有 8 码元，废弃）。
@@ -119,8 +134,8 @@ tests/
 
 | 工具 | 覆盖 | P1 口径 | P2 起 |
 |---|---|---|---|
-| ESLint（根 `eslint.config.js`） | `tests/**`、`server/**` | `tests/` **0 error**；`server` 新目录（api/domain/kernel）**error**，旧 `routes/utils` **warning 基线**（只报告） | 旧代码随迁移收敛，全部 error |
-| dependency-cruiser（根 `.dependency-cruiser.cjs`） | `server` | 全部规则 `warn/info`（只报告；当前 0 违规） | 模块/kernel/domain 规则转 `error`；0 violation 才过门禁 |
+| ESLint（根 `eslint.config.js`） | `tests/**`、`server/**` | `tests/` **0 error**；`server` 新目录（api/domain/kernel）**error**，旧 `routes/utils` **warning 基线**（只报告） | P2 起：旧代码随迁移收敛，全部 error；**P3 实测 0 errors / 33 warnings**（warnings 全为 `server/` 旧路由基线） |
+| dependency-cruiser（根 `.dependency-cruiser.cjs`） | `server` | 全部规则 `warn/info`（只报告；当前 0 违规） | 模块/kernel/domain 规则转 `error`；0 violation 才过门禁（**P3 实测 0 errors / 0 warnings / 1 info**，91 modules / 143 deps） |
 | 规则自检（`tests/contract/static-rules.test.js`） | ESLint + depcruise | 用「虚拟路径 `--stdin`」与「临时违规依赖树」证明规则**能检出**：api 层 SQL、api/domain 依赖 `mysql2`、非 WorkflowPort 写 `tasks.status`、跨模块直连对方 repo、export→adjudication 越层 | 同（自检必须持续通过） |
 
 > ESLint 各块 scope 互不重叠（flat config 后者覆盖同名规则）：api 层 error → domain/kernel error → 非 WorkflowPort 状态列 warn → 旧代码 warn → 配置文件自身。
