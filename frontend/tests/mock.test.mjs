@@ -121,6 +121,7 @@ test('范围：覆盖命题定版、命题裁定、关系裁定、任务级导�
     ['POST', '/tasks/1/exports'],
     ['GET', '/tasks/1/exports'],
     ['GET', '/exports/7001/download'],
+    ['GET', '/tasks/1/documents/2/result'],
     ['GET', '/teaching/practices']
   ];
   covered.forEach(([method, url]) => {
@@ -556,6 +557,45 @@ test('任务级导出：列表与下载 VO', () => {
   const download = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/exports/7001/download' }), 'export download');
   ['exportId', 'filename', 'contentType', 'filePath'].forEach(key => assert.ok(key in download));
   assert.equal(download.exportId, 7001);
+});
+
+test('任务级导出：携带 positions 被拒（422；布局取服务端快照，§6.8.3）', () => {
+  const hit = resolveMockRequest({
+    method: 'POST',
+    url: '/tasks/1/exports',
+    data: { format: 'JSON', positions: [{ propCode: 'p1', x: 1, y: 2 }] },
+    headers: { 'Idempotency-Key': 'k-12' }
+  });
+  const data = assertEnvelopeFailure(hit, 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assert.equal(data.issues[0].field, 'positions');
+});
+
+/* ------------------------------------------------------------------ 结果只读查阅（P3 T16） */
+
+test('结果只读查阅：FinalResultDTO 冻结字段（原文/命题集/关系集/布局/指南版本/哈希）', () => {
+  const dto = assertEnvelopeSuccess(
+    resolveMockRequest({ method: 'GET', url: '/tasks/1/documents/2/result' }), 'final result');
+  ['taskId', 'taskDocumentId', 'docState', 'guidelineVersion', 'uniquePropositionSet',
+    'uniqueRelationSet', 'diagramLayout', 'snapshotId'].forEach(key => {
+    assert.ok(key in dto, `FinalResultDTO 缺少字段 ${key}`);
+  });
+  assert.equal(dto.taskId, 1);
+  assert.equal(dto.docState, 'ADJUDICATED');
+  assert.equal(dto.guidelineVersion, 'v1.2');
+  assert.ok(Array.isArray(dto.uniquePropositionSet.propositions));
+  assert.ok(Array.isArray(dto.uniqueRelationSet.relations));
+  assert.equal(typeof dto.uniqueRelationSet.declareNoRelation, 'boolean');
+  ['nodes', 'edges'].forEach(key => {
+    assert.ok(Array.isArray(dto.diagramLayout.layoutJson[key]), `layoutJson.${key} 应为数组`);
+  });
+  assert.match(dto.diagramLayout.diagramHash, /^[0-9a-f]{64}$/);
+  assert.match(dto.uniqueRelationSet.contentHash, /^[0-9a-f]{64}$/);
+  // 原文与命题区间同一口径：slice(start,end) 回环（UTF-16 [start,end)）
+  dto.uniquePropositionSet.propositions.forEach(p => {
+    assert.equal(dto.sourceText.slice(p.start, p.end), p.text, `${p.propCode} 切片回环`);
+  });
+  // 只读：DTO 不含 positions/提交类字段（注意 `propositions` 键名含 positions 子串，故按字段名匹配）
+  assert.equal(/"positions"\s*:/.test(JSON.stringify(dto)), false);
 });
 
 /* ------------------------------------------------------------------ 教学（P4 待冻结占位） */

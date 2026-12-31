@@ -2837,19 +2837,21 @@
       </div>
 
       <form v-if="!registerMode" class="login-card" @submit.prevent="handleLogin">
-        <span class="tag blue">演示版 · 免密登录</span>
+        <span class="tag blue">账号密码登录</span>
         <h2 style="margin-top:18px">欢迎回来</h2>
-        <p class="login-subtitle">选择示例用户，或输入账号密码登录</p>
+        <p class="login-subtitle">请输入初始账号与密码登录（密码必填）</p>
         <label class="login-field">登录账号
           <input v-model="loginForm.username" data-testid="login-username" placeholder="请输入用户名" autocomplete="username" required>
         </label>
         <label class="login-field">密码
-          <input type="password" v-model="loginForm.password" data-testid="login-password" placeholder="任意密码或留空" autocomplete="current-password">
+          <input type="password" v-model="loginForm.password" data-testid="login-password" placeholder="请输入登录密码" autocomplete="current-password" required>
         </label>
-        <p class="login-error" data-testid="login-error">{{ loginError }}</p>
+        <p class="login-error" data-testid="login-error"
+          :data-biz-code="loginErrorBizCode" :data-trace-id="loginErrorTraceId">{{ loginError }}</p>
+        <p v-if="loginErrorHint" class="login-error" style="color:#8a6d3b">{{ loginErrorHint }}</p>
         <button class="btn primary login-submit" data-testid="login-submit" type="submit">登录系统 →</button>
         <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">
-          <p class="login-role-hint" style="margin:0 0 8px">快捷登录：</p>
+          <p class="login-role-hint" style="margin:0 0 8px">初始账号快捷登录（初始密码 123456，登录后请及时修改）：</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button v-for="(u, id) in demoUsers" :key="id" type="button" class="btn small" @click="quickLogin(id)">
               以「{{ u.displayName }}」登录
@@ -3011,13 +3013,14 @@
             <div>
               <div class="eyebrow">ADMIN · 用户权限管理</div>
               <h1>用户管理</h1>
-              <div class="subhead">赋予或收回其他用户创建任务的权限；系统管理员始终拥有创建任务权限。</div>
+              <div class="subhead">赋予或收回其他用户的创建任务权限与导出资格（<code>PUT /admin/users/:id/can-export</code>）；系统管理员始终拥有创建任务权限，管理员不可注销。</div>
             </div>
             <div class="heading-actions">
               <span class="tag blue">系统管理员 · {{ profile.displayName }}</span>
               <button class="btn small" @click="loadAdminUsers">刷新</button>
             </div>
           </div>
+          <error-banner :error="adminError" testid="admin-error-banner" @dismiss="adminError = null"></error-banner>
           <article class="panel">
             <div class="panel-head">
               <h2>用户列表</h2>
@@ -3027,20 +3030,31 @@
               <div v-if="adminLoading" class="doc-meta">正在加载……</div>
               <div v-else-if="!adminUsers.length" class="doc-meta">暂无用户。</div>
               <div v-else class="admin-user-list">
-                <div v-for="u in adminUsers" :key="u.id" class="admin-user-row">
+                <div v-for="u in adminUsers" :key="u.id" class="admin-user-row"
+                  :data-testid="'admin-user-row-' + u.id" :data-user-id="u.id">
                   <div class="admin-user-main">
                     <span class="admin-user-name">{{ u.displayName }}</span>
                     <span class="admin-user-meta">{{ u.username }} · {{ u.teachingRole === 'teacher' ? '教师' : '学生'
                       }}</span>
+                    <span v-if="u.status === 0" class="tag red">已注销</span>
                     <span v-if="u.isAdmin" class="tag blue">系统管理员</span>
                     <span v-else-if="u.canCreate" class="tag green">可创建任务</span>
                     <span v-else class="tag">无创建权限</span>
+                    <span class="tag" :class="u.canExport ? 'green' : ''" :data-testid="'admin-user-export-flag-' + u.id">
+                      {{ u.canExport ? '可导出' : '无导出资格' }}
+                    </span>
                   </div>
                   <div class="admin-user-actions">
                     <button class="btn small" :class="(!u.canCreate && !u.isAdmin) ? 'primary' : ''"
                       :disabled="u.isAdmin || u.canCreate" @click="setUserCreator(u, true)">授予创建权限</button>
                     <button class="btn small danger" :disabled="u.isAdmin || !u.canCreate"
                       @click="setUserCreator(u, false)">收回创建权限</button>
+                    <button class="btn small" :class="!u.canExport ? 'primary' : ''"
+                      :disabled="u.canExport" :data-testid="'admin-user-export-grant-' + u.id"
+                      @click="setUserCanExport(u, true)">授予导出资格</button>
+                    <button class="btn small danger" :disabled="!u.canExport"
+                      :data-testid="'admin-user-export-revoke-' + u.id"
+                      @click="setUserCanExport(u, false)">收回导出资格</button>
                     <button class="btn small danger" :disabled="u.isAdmin"
                       @click="confirmAdminDeactivate(u)">注销账号</button>
                   </div>
@@ -3056,7 +3070,8 @@
             <div>
               <div class="eyebrow">ADMIN · 审计日志</div>
               <h1>审计日志</h1>
-              <div class="subhead">记录系统内关键操作（权限变更、任务删除等），仅系统管理员可见。</div>
+              <div class="subhead">记录系统内关键操作（9 类审计事件 + 拒绝访问），仅系统管理员可见；items 为审计日志新形状
+                （<code>eventType / action / operatorName / result / traceId / before / after</code>）。</div>
             </div>
             <div class="heading-actions">
               <span class="tag blue">系统管理员 · {{ profile.displayName }}</span>
@@ -3065,6 +3080,7 @@
               </button>
             </div>
           </div>
+          <error-banner :error="auditError" testid="audit-error-banner" @dismiss="auditError = null"></error-banner>
           <article class="panel">
             <div class="panel-head">
               <h2>日志列表</h2>
@@ -3074,28 +3090,46 @@
               <div v-if="auditLoading && !auditLogs.length" class="doc-meta">正在加载……</div>
               <div v-else-if="!auditLogs.length" class="doc-meta">暂无审计日志。</div>
               <div v-else style="overflow-x:auto">
-                <table class="audit-table">
+                <table class="audit-table" data-testid="audit-table">
                   <thead>
                     <tr>
                       <th style="width:150px">时间</th>
-                      <th style="width:100px">操作人</th>
-                      <th style="width:160px">动作</th>
-                      <th style="width:120px">关联对象</th>
-                      <th>附加信息</th>
+                      <th style="width:120px">操作人</th>
+                      <th style="width:130px">事件类型</th>
+                      <th style="width:170px">动作</th>
+                      <th style="width:150px">关联对象</th>
+                      <th style="width:80px">结果</th>
+                      <th>变更前后</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="log in auditLogs" :key="log.id">
+                    <tr v-for="log in auditLogs" :key="log.id"
+                      :data-testid="'audit-row-' + log.id" :data-event-type="auditEventType(log)"
+                      :data-result="auditResult(log)">
                       <td style="white-space:nowrap;color:var(--muted)">{{ formatDate(log.createdAt) }}</td>
-                      <td>{{ log.username }}</td>
+                      <td>{{ auditOperator(log) }}</td>
+                      <td>
+                        <span class="tag blue">{{ auditEventType(log) }}</span>
+                      </td>
                       <td>
                         <span class="tag"
-                          :class="log.action.includes('revoke') || log.action.includes('reset') ? 'red' : 'blue'">
+                          :class="String(log.action || '').includes('revoke') || String(log.action || '').includes('disable') ? 'red' : 'blue'">
                           {{ formatAuditAction(log.action) }}
                         </span>
                       </td>
-                      <td>{{ log.entityType }} <span class="muted">#{{ log.entityId }}</span></td>
-                      <td class="audit-payload">{{ formatAuditPayload(log.payload) }}</td>
+                      <td>
+                        <template v-if="log.entityType">
+                          {{ log.entityType }} <span class="muted">#{{ log.entityId }}</span>
+                        </template>
+                        <template v-else>—</template>
+                        <div v-if="log.taskId" class="muted" style="font-size:10px">task #{{ log.taskId }}
+                          <template v-if="log.taskDocumentId"> · doc #{{ log.taskDocumentId }}</template>
+                        </div>
+                      </td>
+                      <td>
+                        <span class="tag" :class="auditResultClass(log)">{{ auditResult(log) }}</span>
+                      </td>
+                      <td class="audit-payload">{{ formatAuditPayload(log) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -3110,6 +3144,29 @@
               </div>
             </div>
           </article>
+        </section>
+
+        <!-- 指南管理（P3 T19；views/GuideManage.js）：/guides 读写 + v1.2）
+             读：任意登录用户（非管理员仅可见 PUBLISHED）；写：仅系统管理员（403 FORBIDDEN_NOT_GUIDE_ADMIN） -->
+        <section class="view" :class="{active: currentView === 'guide-manage'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">GUIDELINE MANAGEMENT · 指南管理</div>
+              <h1>指南管理</h1>
+              <div class="subhead">
+                维护要素类型与关系类型（<code>GET /guides</code>、<code>GET /guides/:versionId</code>、
+                <code>POST /guides</code>、<code>POST /guides/:versionId/publish</code>、
+                <code>PATCH /guides/:versionId/element-types/:typeId</code>、<code>POST /guides/:versionId/disable</code>）；
+                默认发布版本 <code>v1.2</code>，发布后不可改（BR-02）。
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag" :class="permissions.isAdmin ? 'green' : ''">
+                {{ permissions.isAdmin ? '系统管理员 · 可维护' : '只读' }}
+              </span>
+            </div>
+          </div>
+          <guide-manage :is-admin="permissions.isAdmin" @notify="notify"></guide-manage>
         </section>
 
         <!-- 我的任务（P2 T13：按 taskDocuments[] 与 docState 展示入口） -->
@@ -3127,9 +3184,37 @@
           <my-tasks @notify="notify" @open="openTaskDocument"></my-tasks>
         </section>
 
-        <!-- 裁定结果（P3 T16 前的兼容只读查阅；新标注/裁定工作台见下方 P2 视图） -->
-        <section v-if="permissions.canAnnotate || permissions.canAdjudicate" class="view"
-          :class="{active: currentView === 'result'}">
+        <!-- 结果只读查阅（P3 T16；views/ResultView.js）：只读，无任何编辑/提交入口（BR-66） -->
+        <section class="view" :class="{active: currentView === 'result'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">FINAL RESULT · 只读查阅</div>
+              <h1>裁定结果（只读）</h1>
+              <div class="subhead">
+                <template v-if="activeResultTarget.taskId">
+                  任务文书：<strong>{{ activeResultTarget.documentTitle }}</strong> ·
+                  数据来自 <code>GET /tasks/:taskId/documents/:documentId/result</code>；内容与关系已锁定，仅供查看，浏览由服务端记录 RESULT_VIEW。
+                </template>
+                <template v-else>请先在“我的任务”中选择状态为“已裁定/已导出”的文书。</template>
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag green">只读 · 无编辑入口</span>
+              <button class="btn small" @click="go('my-tasks')">返回我的任务</button>
+            </div>
+          </div>
+          <result-view v-if="activeResultTarget.taskId"
+            :key="'rv-' + activeResultTarget.taskId + '-' + activeResultTarget.documentId"
+            :task-id="activeResultTarget.taskId"
+            :document-id="activeResultTarget.documentId"
+            :document-title="activeResultTarget.documentTitle"
+            @notify="notify"></result-view>
+          <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份已裁定/已导出的文书。</div>
+        </section>
+
+        <!-- 旧“标注/结果”兼容模板已随 P3 T16 退场：入口与旧读路径调用（getAnnotations/getFinalAnnotations）已清零，
+             本段保留为不可达（v-if="false"）以免破坏历史样式，随终态清理。 -->
+        <section v-if="false" class="view" :class="{active: currentView === 'annotate-legacy'}">
           <div class="heading">
             <div>
               <div class="eyebrow">{{ isResultView ? (resultViewMode === 'mine' ? 'MY ANNOTATION' : 'FINAL RESULT') :
@@ -3473,6 +3558,34 @@
             :document-id="activeWorkbench.documentId"
             :document-title="activeWorkbench.documentTitle"
             @notify="notify" @submitted="onWorkbenchSubmitted" @state-changed="loadTasks"></proposition-adjudicate>
+          <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份文书。</div>
+        </section>
+
+        <!-- P3 关系裁定工作台（T11/T12；views/RelationAdjudicate.js） -->
+        <section class="view" :class="{active: currentView === 'rel-adjudicate'}">
+          <div class="heading">
+            <div>
+              <div class="eyebrow">RELATION ADJUDICATION · 关系裁定</div>
+              <h1>关系裁定</h1>
+              <div class="subhead">
+                <template v-if="activeWorkbench.taskId">
+                  任务文书：<strong>{{ activeWorkbench.documentTitle }}</strong> · 并排展示各标注人关系版本、不自动判定；
+                  阻断项需 RESOLVE_RELABEL/REJECT 清零，提交后冻结只读快照（Idempotency-Key）。
+                </template>
+                <template v-else>请先在“我的任务”中选择一份文书。</template>
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag blue">裁定人 · {{ profile.displayName }}</span>
+              <button class="btn small" @click="go('my-tasks')">返回我的任务</button>
+            </div>
+          </div>
+          <relation-adjudicate v-if="activeWorkbench.taskId"
+            :key="'radj-' + activeWorkbench.taskId + '-' + activeWorkbench.documentId"
+            :task-id="activeWorkbench.taskId"
+            :document-id="activeWorkbench.documentId"
+            :document-title="activeWorkbench.documentTitle"
+            @notify="notify" @submitted="onWorkbenchSubmitted" @state-changed="loadTasks"></relation-adjudicate>
           <div v-else class="task-status-empty" data-testid="empty-state">请先在“我的任务”中选择一份文书。</div>
         </section>
 
@@ -3841,55 +3954,22 @@
           </div>
         </section>
 
-        <!-- 导出 -->
+        <!-- 导出（P3 T15；views/Export.js）：任务级导出 + 导出记录 + 受控下载，按 /auth/me.canExport 显隐入口 -->
         <section v-if="permissions.canExport" class="view" :class="{active: currentView === 'export'}">
           <div class="heading">
             <div>
               <div class="eyebrow">DATA EXPORT</div>
               <h1>结果确认与导出</h1>
-              <div class="subhead">最终版本导出后转为只读；导出记录保留指南版本与下载人信息。</div>
+              <div class="subhead">
+                任务级导出（<code>POST/GET /tasks/:taskId/exports</code>）与受控下载（<code>GET /exports/:exportId/download</code>）；
+                布局取服务端快照，不上传本机坐标；导出记录保留指南版本文本快照 <code>v1.2</code> 与快照 ID。
+              </div>
+            </div>
+            <div class="heading-actions">
+              <span class="tag blue">导出资格 · {{ profile.displayName }}</span>
             </div>
           </div>
-          <div class="export-grid">
-            <article class="panel">
-              <div class="panel-head">
-                <h3>选择导出内容</h3>
-                <span class="tag" :class="exportTask ? 'blue' : 'amber'">
-                  {{ exportTask ? exportTask.name : '未选择任务' }}
-                </span>
-              </div>
-              <div class="panel-body">
-                <div class="format-grid">
-                  <div v-for="f in formats" :key="f.id" class="format" :class="{selected: exportFormat === f.id}"
-                    @click="exportFormat = f.id">
-                    <b>{{ f.id }}</b><span>{{ f.desc }}</span>
-                  </div>
-                </div>
-                <label class="muted" style="display:block;margin-top:17px;font-size:11px">导出文件名</label>
-                <input v-model="exportFilename"
-                  style="display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:7px;padding:9px 10px">
-                <div style="margin-top:17px;display:flex;justify-content:flex-end">
-                  <button class="btn primary" data-testid="export-submit" @click="doExport">生成并下载</button>
-                </div>
-              </div>
-            </article>
-            <article class="panel">
-              <div class="panel-head">
-                <h3>最近导出记录</h3><span class="tag">本地演示</span>
-              </div>
-              <div class="panel-body">
-                <div v-if="!exportHistory.length" class="doc-meta">暂无导出记录。</div>
-                <div v-for="(h, i) in exportHistory" :key="i" class="doc-row">
-                  <div class="doc-icon" style="color:#3972d9;background:#edf2ff">{{ h.format }}</div>
-                  <div>
-                    <div class="doc-name">{{ h.filename }}</div>
-                    <div class="doc-meta">{{ h.time }} · {{ h.user }}</div>
-                  </div>
-                  <span class="tag green">完成</span>
-                </div>
-              </div>
-            </article>
-          </div>
+          <export-view :can-export="permissions.canExport" @notify="notify"></export-view>
         </section>
       </main>
     </div>
@@ -4024,38 +4104,8 @@
       </section>
     </div>
 
-    <!-- 裁定结果导出弹窗 -->
-    <div v-if="resultExportDialog.open" class="profile-backdrop" @click.self="closeResultExport">
-      <section class="profile-dialog" style="max-width:440px">
-        <div class="profile-dialog-head">
-          <div>
-            <h2>导出结果</h2>
-            <p>{{ activeResultDocument ? activeResultDocument.name : '最终裁定版' }}</p>
-          </div>
-          <button class="profile-close" type="button" @click="closeResultExport">×</button>
-        </div>
-        <div style="padding:16px 21px 20px">
-          <div class="format-grid" style="grid-template-columns:repeat(3,1fr)">
-            <div v-for="f in formats" :key="'rx-' + f.id" class="format"
-              :class="{selected: resultExportDialog.format === f.id}" @click="resultExportDialog.format = f.id">
-              <b>{{ f.id }}</b><span>{{ f.desc }}</span>
-            </div>
-          </div>
-          <div class="muted" style="font-size:10px;margin-top:10px">
-            将使用本机当前查看的布局（{{ resultViewMode === 'mine' ? '我的标注结果' : '裁定结果' }}）。
-          </div>
-          <label class="muted" style="display:block;margin-top:14px;font-size:11px">导出文件名</label>
-          <input v-model="resultExportDialog.filename"
-            style="display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:7px;padding:9px 10px">
-          <div class="profile-actions" style="margin-top:16px">
-            <button class="btn" type="button" @click="closeResultExport">取消</button>
-            <button class="btn primary" type="button" :disabled="resultExportDialog.loading" @click="doResultExport">
-              {{ resultExportDialog.loading ? '生成中…' : '生成并下载' }}
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>
+    <!-- 旧的“裁定结果导出”弹窗已随 P3 T15/T16 退场（旧 POST /exports + positions 已清零，
+         导出改由“结果确认与导出”页走任务级导出端点；结果查阅页只读、无导出/提交入口） -->
 
     <!-- 个人信息弹窗 -->
     <div v-if="profileDialogOpen" class="profile-backdrop" @click.self="profileDialogOpen = false">
@@ -4110,9 +4160,9 @@
      * 字符索引（domain/charIndex.js）与 mock（api/mock/*，默认关闭）统一从下方 import。
      * 抽取前行为保持一致；部署时在 api/http.js 里替换 API_BASE 为真实后端地址。
      * ========================================================================= */
-    import { resolveDownloadUrl } from './api/http.js';
     import { api } from './api/index.js';
     import { isMockEnabled } from './api/mock/index.js';
+    import { describeError } from './domain/errorText.js';
     import {
       utf16Length, sliceByRange, clampRange, findAllRanges, selectionToOffset
     } from './domain/charIndex.js';
@@ -4123,6 +4173,14 @@
     import PropositionAnnotate from './views/PropositionAnnotate.js';
     import RelationAnnotate from './views/RelationAnnotate.js';
     import PropositionAdjudicate from './views/PropositionAdjudicate.js';
+    // P3（T11/T12）关系裁定工作台
+    import RelationAdjudicate from './views/RelationAdjudicate.js';
+    // P3（T15/T16/T19）新增：导出、结果只读查阅、指南管理
+    import ExportView from './views/Export.js';
+    import ResultView from './views/ResultView.js';
+    import GuideManage from './views/GuideManage.js';
+    // T17：统一错误提示条（管理员/审计页等旧页直接用全局注册的 error-banner）
+    import ErrorBanner from './components/ErrorBanner.js';
 
     // 快捷登录账号：仅保留系统管理员
     // 其他用户（创建者 / 标注者 / 裁定者）由管理员在「用户管理」中创建或用户自行注册后分配
@@ -4156,6 +4214,9 @@
         const screen = ref('login');
         const loginForm = reactive({ username: '', password: '' });
         const loginError = ref('');
+        const loginErrorHint = ref('');
+        const loginErrorBizCode = ref('');
+        const loginErrorTraceId = ref('');
         const registerMode = ref(false);
         const registerError = ref('');
         const registerForm = reactive({ identity: 'student', username: '', displayName: '', password: '', confirmPassword: '' });
@@ -4226,6 +4287,8 @@
           const isCreator = isAdmin || myRoles.value.includes('creator');
           // P2（T13）：文书级角色来自 `taskDocuments[].myRoles`（服务端为准，前端入口显隐仅为体验）
           const docRoles = myDocumentRoles.value;
+          // P3 T15：导出为账号级权限，入口按 `/auth/me.canExport` 显隐（服务端口径
+          // `can_export===1 || roles 含 'creator'`，缺失按 false）；服务端 403 FORBIDDEN_CANNOT_EXPORT 为准
           const canExportAccount = !!(currentUser.value && currentUser.value.canExport === true);
           return {
             isAdmin,
@@ -4234,7 +4297,7 @@
             canViewTasks: isCreator,
             canAnnotate: docRoles.includes('ANNOTATOR') || uploadedDocuments.some(d => d.created && isUserAnnotator(d, uid)),
             canAdjudicate: docRoles.includes('ADJUDICATOR') || uploadedDocuments.some(d => d.created && isUserAdjudicator(d, uid)),
-            canExport: isCreator || canExportAccount,
+            canExport: canExportAccount,
             canManageUsers: isAdmin
           };
         });
@@ -4256,12 +4319,15 @@
           const views = [];
           if (p.canCreateTask) views.push('task');
           if (p.canViewTasks) views.push('tasks');
+          if (p.canExport) views.push('export');
           if (p.canManageUsers) views.push('user-admin');
           if (p.canManageUsers) views.push('audit-logs');
+          // 指南管理：任意登录用户可读（非 admin 仅 PUBLISHED），写入口仅 admin（403 FORBIDDEN_NOT_GUIDE_ADMIN 兜底）
+          views.push('guide-manage');
           if (p.canAnnotate || p.canAdjudicate) views.push('my-tasks');
           // P2 新工作台（入口由「我的任务」按文书阶段分流；服务端 403 为准）
           if (p.canAnnotate) { views.push('prop-annotate'); views.push('rel-annotate'); }
-          if (p.canAdjudicate) views.push('prop-adjudicate');
+          if (p.canAdjudicate) { views.push('prop-adjudicate'); views.push('rel-adjudicate'); }
           return views;
         });
 
@@ -4271,9 +4337,12 @@
           const items = [];
           if (p.canCreateTask) items.push({ id: 'task', label: '创建标注任务' });
           if (p.canViewTasks) items.push({ id: 'tasks', label: '已创建任务' });
+          if (p.canExport) items.push({ id: 'export', label: '结果确认与导出' });
           if (p.canManageUsers) items.push({ id: 'user-admin', label: '用户管理' });
           if (p.canManageUsers) items.push({ id: 'audit-logs', label: '审计日志' });
           if (p.canAnnotate || p.canAdjudicate) items.push({ id: 'my-tasks', label: '我的任务' });
+          // 指南管理放最后：标注/裁定角色登录后仍优先进入“我的任务”
+          items.push({ id: 'guide-manage', label: '指南管理' });
           return items;
         });
 
@@ -4282,7 +4351,7 @@
         const viewHistory = ref([]);
 
         function go(id, isBack) {
-          const extra = ['export', 'result', 'prop-annotate', 'rel-annotate', 'prop-adjudicate'];
+          const extra = ['export', 'result', 'prop-annotate', 'rel-annotate', 'prop-adjudicate', 'rel-adjudicate'];
           const allowed = allowedViews.value.concat(extra);
           if (!allowed.includes(id)) {
             notify('当前账号无权查看此页面。');
@@ -4290,7 +4359,6 @@
           }
           if (!isBack && currentView.value && currentView.value !== id) viewHistory.value.push(currentView.value);
           currentView.value = id;
-          if (id === 'result') nextTick(renderGraph);
           if (id === 'user-admin') loadAdminUsers();
           if (id === 'audit-logs') loadAuditLogs(1);
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4368,7 +4436,12 @@
 
         async function handleLogin() {
           const u = loginForm.username.trim();
+          loginErrorBizCode.value = '';
+          loginErrorTraceId.value = '';
+          loginErrorHint.value = '';
           if (!u) { loginError.value = '请输入用户名。'; return; }
+          // T19：初始账号密码登录，密码必填（不再有“免密/任意密码”）
+          if (!loginForm.password) { loginError.value = '请输入登录密码。'; return; }
           try {
             const res = await api.login(u, loginForm.password);
             if (res && res.token) localStorage.setItem('auth_token', res.token);
@@ -4382,7 +4455,12 @@
             screen.value = 'choice';
             await loadAllData();
           } catch (e) {
-            loginError.value = e.message || '登录失败，请稍后重试。';
+            // T17：登录失败按统一错误口径展示（分类标题 + 业务码 + traceId，便于排查）
+            const info = describeError(e);
+            loginError.value = e && e.message ? e.message : (info.title + '：' + info.message);
+            loginErrorHint.value = info.hint || '';
+            loginErrorBizCode.value = info.bizCode || '';
+            loginErrorTraceId.value = info.traceId || '';
           }
         }
 
@@ -4829,13 +4907,16 @@
         /* ========== 管理员 · 用户权限管理 ========== */
         const adminUsers = ref([]);
         const adminLoading = ref(false);
+        const adminError = ref(null);
 
         async function loadAdminUsers() {
           adminLoading.value = true;
+          adminError.value = null;
           try {
             const data = await api.adminListUsers();
             adminUsers.value = (data && data.items) || [];
           } catch (e) {
+            adminError.value = e;
             notify('加载用户列表失败：' + e.message);
           } finally {
             adminLoading.value = false;
@@ -4844,6 +4925,7 @@
 
         async function setUserCreator(user, grant) {
           if (!user) return;
+          adminError.value = null;
           if (user.isAdmin && !grant) {
             notify('系统管理员的创建任务权限不可收回。');
             return;
@@ -4856,6 +4938,26 @@
               ? '已授予「' + user.displayName + '」创建任务的权限。'
               : '已收回「' + user.displayName + '」创建任务的权限。');
           } catch (e) {
+            adminError.value = e;
+            notify('操作失败：' + e.message);
+          }
+        }
+
+        /**
+         * 授予/收回导出资格（`PUT /admin/users/:id/can-export`，body `{grant}` → `{ok, userId, canExport}`）
+         * 审计 `MEMBER_PERMISSION` / `user.can-export.grant|revoke`；非管理员 403 `FORBIDDEN_NOT_GUIDE_ADMIN`。
+         */
+        async function setUserCanExport(user, grant) {
+          if (!user) return;
+          adminError.value = null;
+          try {
+            const data = await api.adminSetCanExport(user.id, grant === true);
+            user.canExport = !!(data && data.canExport);
+            notify(grant
+              ? '已授予「' + user.displayName + '」导出资格。'
+              : '已收回「' + user.displayName + '」导出资格。');
+          } catch (e) {
+            adminError.value = e;
             notify('操作失败：' + e.message);
           }
         }
@@ -4866,9 +4968,11 @@
         const auditPage = ref(1);
         const auditPageSize = ref(20);
         const auditLoading = ref(false);
+        const auditError = ref(null);
 
         async function loadAuditLogs(page = 1) {
           auditLoading.value = true;
+          auditError.value = null;
           auditPage.value = page;
           try {
             const data = await api.adminAuditLogs({
@@ -4878,6 +4982,7 @@
             auditLogs.value = (data && data.items) || [];
             auditTotal.value = (data && data.total) || 0;
           } catch (e) {
+            auditError.value = e;
             notify('加载审计日志失败：' + e.message);
           } finally {
             auditLoading.value = false;
@@ -4888,12 +4993,72 @@
           const map = {
             'user.creator.grant': '授予创建任务权限',
             'user.creator.revoke': '收回创建任务权限',
-            'task.reset': '删除任务(退回草稿)'
+            'user.can-export.grant': '授予导出资格',
+            'user.can-export.revoke': '收回导出资格',
+            'task.reset': '删除任务(退回草稿)',
+            'task.terminate': '终止任务',
+            'task.expert-switch.update': '专家裁决开关变更',
+            'guide.import': '导入指南版本',
+            'guide.publish': '发布指南版本',
+            'guide.disable': '停用指南版本',
+            'guide.element-type.upsert': '维护要素类型',
+            'proposition.finalize': '命题定版',
+            'proposition.adjudication.submit': '命题裁定提交',
+            'relation.adjudication.submit': '关系裁定提交',
+            'export.create': '创建导出',
+            'export.download': '下载导出文件',
+            'result.view': '只读查阅结果',
+            'access.denied': '拒绝访问'
           };
-          return map[action] || action;
+          return map[action] || action || '—';
         }
 
-        function formatAuditPayload(payload) {
+        /** 事件类型（新形状 `eventType`；旧行降级显示 `-`） */
+        function auditEventType(log) {
+          if (!log || typeof log !== 'object') return '—';
+          return log.eventType || '—';
+        }
+
+        /** 操作人（新形状 `operatorName`/`operatorRole`；旧行降级 `username`/`userId`） */
+        function auditOperator(log) {
+          if (!log || typeof log !== 'object') return '—';
+          const name = log.operatorName || log.username || (log.operatorId !== undefined && log.operatorId !== null
+            ? ('用户 #' + log.operatorId)
+            : (log.userId !== undefined && log.userId !== null ? ('用户 #' + log.userId) : '系统/未知'));
+          return log.operatorRole ? name + '（' + log.operatorRole + '）' : name;
+        }
+
+        /** 审计结果（`SUCCESS`/`FAILED`/`DENIED`/`REJECTED`；旧行无该列时显示 `—`） */
+        function auditResult(log) {
+          if (!log || typeof log !== 'object' || !log.result) return '—';
+          return String(log.result);
+        }
+
+        function auditResultClass(log) {
+          const r = auditResult(log);
+          if (r === 'SUCCESS') return 'green';
+          if (r === 'FAILED' || r === 'DENIED') return 'red';
+          if (r === 'REJECTED') return 'amber';
+          return '';
+        }
+
+        /**
+         * 附加信息展示：新形状显示 `before → after`（含 `traceId`/`ip`）；旧形状（`payload`）沿用旧展示。
+         * @param {object} log 审计行
+         */
+        function formatAuditPayload(log) {
+          if (!log || typeof log !== 'object') return '-';
+          if (log.payload !== undefined) return formatLegacyAuditPayload(log.payload);
+          const parts = [];
+          if (log.before !== undefined && log.before !== null) parts.push('变更前：' + JSON.stringify(log.before));
+          if (log.after !== undefined && log.after !== null) parts.push('变更后：' + JSON.stringify(log.after));
+          if (log.traceId) parts.push('traceId：' + log.traceId);
+          if (log.ip) parts.push('IP：' + log.ip);
+          return parts.length ? parts.join(' | ') : '-';
+        }
+
+        /** 旧审计行 `payload` 展示（过渡兼容，新形状不走这里） */
+        function formatLegacyAuditPayload(payload) {
           if (!payload) return '-';
           if (typeof payload === 'string') return payload;
           const parts = [];
@@ -5037,14 +5202,18 @@
         /* ========== 我的任务 ========== */
         const activeAnnotateDocumentId = ref(null);
         const activeArbitrateDocumentId = ref(null);
-        const activeResultDocumentId = ref(null);
-        // 结果页查看模式：'final' 裁定结果 / 'mine' 我的标注结果
-        const resultViewMode = ref('final');
 
-        const activeResultDocument = computed(() => {
-          if (!activeResultDocumentId.value) return null;
-          return uploadedDocuments.find(d => d.id === activeResultDocumentId.value) || null;
+        /**
+         * 结果只读查阅目标（P3 T16）：按文书维度（`taskId + documentId`）走
+         * `GET /tasks/:taskId/documents/:documentId/result`；旧任务维度 `activeResultDocumentId`
+         * 与“我的标注结果/裁定结果”本地布局双轨已随 T16 退场。
+         */
+        const activeResultTarget = reactive({
+          taskId: null,
+          documentId: null,
+          documentTitle: ''
         });
+
         const activeAnnotateDocument = computed(() => {
           if (!activeAnnotateDocumentId.value) return null;
           return uploadedDocuments.find(d => d.id === activeAnnotateDocumentId.value) || null;
@@ -5111,23 +5280,13 @@
           if (!task || !taskDocument || !view) return;
 
           if (view === 'result') {
-            // P3 T16 前的兼容只读查阅：旧结果页按任务维度读取（仅单文书任务可用）
-            const docs = Array.isArray(task.taskDocuments) ? task.taskDocuments : [];
-            if (docs.length > 1) {
-              notify('多文书任务的结果查阅将在 P3 提供，当前仅支持单文书任务。');
-              return;
-            }
-            activeResultDocumentId.value = task.id;
+            // P3 T16：结果只读查阅按文书维度（GET /tasks/:taskId/documents/:documentId/result），多文书任务同样适用
+            activeResultTarget.taskId = task.id;
+            activeResultTarget.documentId = taskDocument.documentId;
+            activeResultTarget.documentTitle = taskDocument.title || task.name || '';
             activeAnnotateDocumentId.value = null;
             activeArbitrateDocumentId.value = null;
-            resultViewMode.value = 'final';
-            try {
-              await Promise.all([loadFinalAnnotations(task.id), loadTaskLabels(task.id)]);
-              applyResultLocalLayout(task.id, 'final');
-              go('result');
-            } catch (e) {
-              notify('加载裁定结果失败：' + (e && e.message ? e.message : '未知错误'));
-            }
+            go('result');
             return;
           }
 
@@ -5171,90 +5330,10 @@
           return '';
         });
 
-        // 结果页是否可切换「裁定结果 / 我的标注结果」：仅当当前用户是该任务的标注者
-        const resultModeCanSwitch = computed(() => {
-          if (!isResultView.value) return false;
-          const d = activeResultDocument.value;
-          if (!d) return false;
-          return isUserAnnotator(d, currentUserId.value);
-        });
-
-        async function switchResultMode(mode) {
-          if (!activeResultDocument.value) return;
-          if (resultViewMode.value === mode) return;
-          const taskId = activeResultDocument.value.id;
-          const prev = resultViewMode.value;
-          resultViewMode.value = mode;
-          try {
-            if (mode === 'final') {
-              await loadFinalAnnotations(taskId, true);
-              applyResultLocalLayout(taskId, 'final');
-            } else {
-              await loadAnnotations(taskId, true);
-              applyResultLocalLayout(taskId, 'mine');
-              if (!propositions.length && !relations.length) {
-                notify('未找到你的标注版本，可能已被移除或任务创建时未分配给你。');
-              }
-            }
-            nextTick(renderGraph);
-          } catch (e) {
-            resultViewMode.value = prev;
-            notify('加载失败：' + (e && e.message ? e.message : '未知错误'));
-          }
-        }
-
-        // 结果页本地布局：按「模式 + taskId + 当前用户」隔离，
-        // final 与 mine 两套布局互不覆盖，且都只保存在本机，不写后端。
-        function resultLocalLayoutKey(taskId, mode) {
-          return 'result_layout_' + (mode || resultViewMode.value) + '_' + taskId + '_' + currentUserId.value;
-        }
-
-        // 读取本地布局，返回 { propCode: {x, y} }；无数据返回 {}
-        function loadResultLocalLayoutMap(taskId, mode) {
-          if (!taskId) return {};
-          const key = resultLocalLayoutKey(taskId, mode);
-          try {
-            const map = JSON.parse(localStorage.getItem(key) || 'null');
-            return (map && typeof map === 'object') ? map : {};
-          } catch (e) {
-            return {};
-          }
-        }
-
-        // 读取本地布局，转为后端可消费的数组；过滤非法项
-        function loadResultLocalPositions(taskId, mode) {
-          const map = loadResultLocalLayoutMap(taskId, mode);
-          return Object.keys(map)
-            .map(propCode => {
-              const s = map[propCode] || {};
-              return { propCode, x: Number(s.x), y: Number(s.y) };
-            })
-            .filter(p => p.propCode && isFinite(p.x) && isFinite(p.y));
-        }
-
-        function saveResultLocalLayout() {
-          if (!activeResultDocumentId.value) return;
-          const key = resultLocalLayoutKey(activeResultDocumentId.value, resultViewMode.value);
-          const map = {};
-          propositions.forEach(p => {
-            const code = p.propCode || ('p' + p.id);
-            if (p.x != null && p.y != null) map[code] = { x: Number(p.x), y: Number(p.y) };
-          });
-          try { localStorage.setItem(key, JSON.stringify(map)); } catch (e) { /* 忽略 */ }
-        }
-
-        function applyResultLocalLayout(taskId, mode) {
-          if (!taskId) return;
-          const map = loadResultLocalLayoutMap(taskId, mode || resultViewMode.value);
-          propositions.forEach(p => {
-            const code = p.propCode || ('p' + p.id);
-            const saved = map[code];
-            if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-              p.x = saved.x;
-              p.y = saved.y;
-            }
-          });
-        }
+        // P3 T16：旧结果页的“裁定结果 / 我的标注结果”双模式切换与本地布局
+        // （`result_layout_*` / `positions`）已随 T16 退场：结果只读查阅改走
+        // `GET /tasks/:taskId/documents/:documentId/result`（views/ResultView.js），
+        // 布局优先服务端存证布局、缺失时用确定性布局，不读 localStorage。
 
         /* ========== 命题与关系 ========== */
         const propositions = reactive([]);
@@ -5266,92 +5345,14 @@
         const relationType = ref('S');
         const stageSteps = ['颗粒度对齐', '要素标注', '关系标注', '图示生成'];
 
-        /* ========== 裁定结果导出 ========== */
-        const resultExportDialog = reactive({
-          open: false,
-          format: 'JSON',
-          filename: '',
-          loading: false
-        });
-
-        function openResultExport() {
-          const doc = activeResultDocument.value;
-          if (!doc) { notify('未选择任务。'); return; }
-          resultExportDialog.open = true;
-          resultExportDialog.format = 'JSON';
-          resultExportDialog.filename =
-            String(doc.name || '论证标注').replace(/[\\/:*?"<>|]/g, '_') + '_论证标注_v1.2';
-          resultExportDialog.loading = false;
-        }
-
-        function closeResultExport() {
-          resultExportDialog.open = false;
-        }
-
-        async function doResultExport() {
-          const doc = activeResultDocument.value;
-          if (!doc) { notify('未选择任务。'); return; }
-          const name = (resultExportDialog.filename || '').trim();
-          if (!name) { notify('请填写导出文件名。'); return; }
-          resultExportDialog.loading = true;
-          try {
-            // 使用当前模式（final / mine）下的本地布局；无数据则后端回退数据库坐标
-            const positions = loadResultLocalPositions(doc.id, resultViewMode.value);
-            const result = await api.exportPrepare({
-              taskId: doc.id,
-              guidelineVersion: 'v1.2',
-              format: resultExportDialog.format,
-              filename: name,
-              positions
-            });
-            if (result && result.downloadUrl) {
-              window.open(resolveDownloadUrl(result.downloadUrl), '_blank');
-              notify((result.format || resultExportDialog.format) + ' 文件已生成。');
-              resultExportDialog.open = false;
-            } else {
-              notify('导出已提交，请稍后查看下载记录。');
-            }
-          } catch (e) {
-            notify('导出失败：' + e.message);
-          } finally {
-            resultExportDialog.loading = false;
-          }
-        }
-
-        // 拉取最终裁定版本 —— GET /tasks/:id/final
-        async function loadFinalAnnotations(taskId, throwOnError) {
-          try {
-            const data = await api.getFinalAnnotations(taskId);
-            propositions.splice(0, propositions.length, ...((data && data.propositions) || []));
-            relations.splice(0, relations.length, ...((data && data.relations) || []));
-            if (data && data.sourceText) {
-              // 保留空行：保证 sourceTextRaw.join('\n') 与后端 source_text 逐字符一致
-              const lines = String(data.sourceText).split('\n');
-              sourceTextRaw.splice(0, sourceTextRaw.length, ...lines);
-            }
-          } catch (e) {
-            if (throwOnError) throw e;
-            notify('加载最终版本失败：' + e.message);
-          }
-        }
-
-        // 拉取某任务的标注内容 —— GET /tasks/:id/annotations
-        async function loadAnnotations(taskId, throwOnError) {
-          try {
-            const data = await api.getAnnotations(taskId);
-            propositions.splice(0, propositions.length, ...((data && data.propositions) || []));
-            relations.splice(0, relations.length, ...((data && data.relations) || []));
-            if (data && data.sourceText) {
-              // 保留空行：命题的 start/end 基于后端原始 source_text 的字符索引，
-              // 过滤空行会让 sourceTextRaw.join('\n') 与原文长度不一致，导致高亮/定位错位
-              const lines = String(data.sourceText).split('\n');
-              sourceTextRaw.splice(0, sourceTextRaw.length, ...lines);
-            }
-          } catch (e) {
-            if (throwOnError) throw e;
-            /* 静默失败，界面显示空数据 */
-          }
-        }
+        /* ========== 裁定结果导出（P3 T15/T16 已退场） ==========
+         * 旧 `POST /exports`（`api.exportPrepare`，含 `positions` 入参）与结果页导出弹窗已清零删除
+         * （P3 读/导出批 410 `GONE_USE_TASK_EXPORT_API`）；导出改由 views/Export.js 走
+         * `POST/GET /tasks/:taskId/exports` 与 `GET /exports/:exportId/download`；
+         * 结果查阅页（views/ResultView.js）只读，无导出/提交入口。
+         * 旧读路径 `GET /tasks/:id/final` / `GET /tasks/:id/annotations`（loadFinalAnnotations /
+         * loadAnnotations）同步清零删除，改用 `GET /tasks/:taskId/documents/:documentId/result`。
+         */
 
         // P2 T8/T9/T14：旧 `GET /tasks/:id/review`（双人切割比对）调用已清零；
         // 并排数据统一用 workspace 的 `columns`，由 views/PropositionAdjudicate.js 消费。
@@ -6554,61 +6555,10 @@
         async function finishReview() {
           notify('裁定提交已升级：请在“我的任务”中进入命题裁定工作台完成保存与提交。');
         }
-        /* ========== 导出 ========== */
-        const exportFormat = ref('JSON');
-        const exportFilename = ref('论证标注_v1.2');
-        const exportHistory = ref([]);
-        const exportTaskId = ref(null);
-        const exportTask = computed(() => {
-          if (exportTaskId.value == null) return null;
-          return uploadedDocuments.find(d => d.id === exportTaskId.value) || null;
-        });
-        const formats = [
-          { id: 'JSON', desc: '结构化训练数据' },
-          { id: 'Excel', desc: '命题、标签、关系' },
-          { id: 'SVG', desc: '论证图示' }
-        ];
-        function gotoExport(d) {
-          if (!d.adjudicated) return;
-          exportTaskId.value = d.id;
-          exportFilename.value = d.name.replace(/[\\/:*?"<>|]/g, '_') + '_论证标注_v1.2';
-          go('export');
-        }
-        // 请求导出 —— POST /exports
-        async function doExport() {
-          if (!exportTaskId.value) {
-            notify('请先在“已创建任务”中选择要导出的已裁定任务。');
-            return;
-          }
-          if (!exportFilename.value || !exportFilename.value.trim()) {
-            notify('请填写导出文件名。');
-            return;
-          }
-          try {
-            // 任务页导出使用 final 模式的本地布局；若该用户从未在结果页拖拽过，则为空数组
-            const positions = loadResultLocalPositions(exportTaskId.value, 'final');
-            const result = await api.exportPrepare({
-              taskId: exportTaskId.value,
-              guidelineVersion: 'v1.2',
-              format: exportFormat.value,
-              filename: exportFilename.value.trim(),
-              positions
-            });
-            if (result && result.downloadUrl) {
-              window.open(resolveDownloadUrl(result.downloadUrl), '_blank');
-              notify((result.format || exportFormat.value) + ' 文件已生成。');
-              exportHistory.value.unshift({
-                format: result.format || exportFormat.value,
-                filename: (result.filename || exportFilename.value) + (result.ext || ''),
-                time: new Date().toLocaleTimeString(),
-                user: (profile.value && profile.value.displayName) || '未知'
-              });
-              exportHistory.value = exportHistory.value.slice(0, 5);
-            } else {
-              notify('导出已提交，请稍后查看下载记录。');
-            }
-          } catch (e) { notify('导出失败：' + e.message); }
-        }
+        /* ========== 导出（P3 T15 已迁移到 views/Export.js） ==========
+         * 旧导出页（`POST /exports` + `api.exportPrepare` + `positions` + 本地 `exportHistory`）
+         * 已清零删除（P3 读/导出批 410 `GONE_USE_TASK_EXPORT_API`）；新导出页见 views/Export.js。
+         */
 
         /* ========== 快捷键 ========== */
         document.addEventListener('keydown', e => {
@@ -6619,7 +6569,6 @@
             // 优先关闭当前打开的弹窗 / 菜单，不触发页面返回
             if (personPicker.open) { closePersonPicker(); e.preventDefault(); return; }
             if (taskPeopleDialog.open) { closeTaskPeopleDialog(); e.preventDefault(); return; }
-            if (resultExportDialog.open) { closeResultExport(); e.preventDefault(); return; }
             if (profileDialogOpen.value) { profileDialogOpen.value = false; e.preventDefault(); return; }
             if (profileMenuOpen.value) { profileMenuOpen.value = false; e.preventDefault(); return; }
             // 无弹窗时执行返回
@@ -6628,8 +6577,9 @@
           }
         });
 
+        // 结果只读查阅改由 views/ResultView.js 承担（自带 GraphCanvas），不再调用旧 renderGraph
         watch(() => currentView.value, v => {
-          if (v === 'annotate' || v === 'result' || v === 'reannotate') nextTick(renderGraph);
+          if (v === 'annotate' || v === 'reannotate') nextTick(renderGraph);
         });
 
         // 自动保存裁定草稿
@@ -6679,8 +6629,10 @@
               currentView: currentView.value,
               activeAnnotateDocumentId: activeAnnotateDocumentId.value,
               activeArbitrateDocumentId: activeArbitrateDocumentId.value,
-              activeResultDocumentId: activeResultDocumentId.value,
-              resultViewMode: resultViewMode.value
+              // P3 T16：结果只读查阅按文书维度（taskId + documentId）恢复
+              activeResultTaskId: activeResultTarget.taskId,
+              activeResultDocumentId: activeResultTarget.documentId,
+              activeResultDocumentTitle: activeResultTarget.documentTitle
             }));
           } catch (e) { /* 隐私模式/容量满时忽略 */ }
         }
@@ -6700,11 +6652,7 @@
           }
           if (screen.value !== 'annotation') return;
 
-          // 2. 恢复"当前打开的任务"与结果页模式
-          if (saved.resultViewMode === 'mine' || saved.resultViewMode === 'final') {
-            resultViewMode.value = saved.resultViewMode;
-          }
-          if (saved.activeResultDocumentId) activeResultDocumentId.value = saved.activeResultDocumentId;
+          // 2. 恢复"当前打开的任务/文书"
           if (saved.activeAnnotateDocumentId) activeAnnotateDocumentId.value = saved.activeAnnotateDocumentId;
           if (saved.activeArbitrateDocumentId) activeArbitrateDocumentId.value = saved.activeArbitrateDocumentId;
 
@@ -6716,26 +6664,20 @@
             return;
           }
 
-          // 4. 恢复需要重新拉数据的视图（旧 annotate / arbitrate 分支已随 P2 T8/T9/T14 退场）
+          // 4. 结果只读查阅（P3 T16）：按文书维度恢复；数据由 views/ResultView.js 加载（GET …/result）
           if (view === 'result') {
-            const docId = activeResultDocumentId.value;
-            const d = docId ? uploadedDocuments.find(x => x.id === docId) : null;
-            if (d && d.adjudicated) {
-              if (resultViewMode.value === 'mine') {
-                await loadAnnotations(docId, true);
-                applyResultLocalLayout(docId, 'mine');
-              } else {
-                await loadFinalAnnotations(docId, true);
-                applyResultLocalLayout(docId, 'final');
-              }
-              await loadTaskLabels(docId);
+            if (saved.activeResultTaskId && saved.activeResultDocumentId) {
+              activeResultTarget.taskId = saved.activeResultTaskId;
+              activeResultTarget.documentId = saved.activeResultDocumentId;
+              activeResultTarget.documentTitle = saved.activeResultDocumentTitle || '';
               currentView.value = 'result';
-              nextTick(renderGraph);
               return;
             }
+            currentView.value = navItems.value[0] ? navItems.value[0].id : 'my-tasks';
+            return;
           }
 
-          // 其余视图（task / tasks / user-admin / audit-logs / my-tasks / export）直接进入
+          // 其余视图（task / tasks / export / guide-manage / user-admin / audit-logs / my-tasks）直接进入
           currentView.value = view;
           if (view === 'user-admin') loadAdminUsers();
           if (view === 'audit-logs') loadAuditLogs(1);
@@ -6766,14 +6708,16 @@
 
         // 状态变化自动保存；未登录时不写
         watch(
-          [screen, currentView, activeAnnotateDocumentId, activeArbitrateDocumentId, activeResultDocumentId, resultViewMode],
+          [screen, currentView, activeAnnotateDocumentId, activeArbitrateDocumentId,
+            () => activeResultTarget.taskId, () => activeResultTarget.documentId],
           () => { saveUiState(); }
         );
 
         /* ========== 暴露给模板 ========== */
         return {
           demoUsers, myRoles, roleLabel, isTeacher,
-          screen, loginForm, loginError, registerMode, registerError, registerForm,
+          screen, loginForm, loginError, loginErrorHint, loginErrorBizCode, loginErrorTraceId,
+          registerMode, registerError, registerForm,
           currentUserId, profile,
           permissions, navItems, allowedViews, currentView, go, goBack,
           switchToRegister, switchToLogin, handleLogin, quickLogin, handleRegister,
@@ -6806,10 +6750,9 @@
           myTasks, myTaskRoleFor, myTaskStatusFor, myTaskEnterLabel,
           activeWorkbench, openTaskDocument, onWorkbenchSubmitted, myDocumentRoles, loadTasks, loadAllData,
           isUserAnnotator, isUserAdjudicator,
-          activeAnnotateDocumentId, activeArbitrateDocumentId, activeResultDocumentId,
-          activeResultDocument, activeAnnotateDocument, activeArbitrateDocument,
+          activeAnnotateDocumentId, activeArbitrateDocumentId, activeResultTarget,
+          activeAnnotateDocument, activeArbitrateDocument,
           isResultView, isReadonlyView, annotateReadonly, annotateReadonlyLabel,
-          resultViewMode, resultModeCanSwitch, switchResultMode,
           propositions, relations, orderedProps, annotationStage, stageSteps,
           selectedNodeIds, selectedRelationIds, selectedMergeIds, relationType, highlightedPropIds,
           renderedSourceHtml,
@@ -6824,12 +6767,10 @@
           sourceSearch, sourceTextEl, sourceTextElMain, sourceTextElReannotate,
           doSourceSearch, navigateSourceSearch, addProposition,
           submitAnnotation, finishReview,
-          exportFormat, exportFilename, formats, exportHistory, gotoExport, doExport,
-          exportTaskId, exportTask,
-          resultExportDialog, openResultExport, closeResultExport, doResultExport,
-          adminUsers, adminLoading, loadAdminUsers, setUserCreator,
-          auditLogs, auditTotal, auditPage, auditPageSize, auditLoading,
-          loadAuditLogs, formatAuditAction, formatAuditPayload, formatDate,
+          adminUsers, adminLoading, adminError, loadAdminUsers, setUserCreator, setUserCanExport,
+          auditLogs, auditTotal, auditPage, auditPageSize, auditLoading, auditError,
+          loadAuditLogs, formatAuditAction, formatAuditPayload, formatLegacyAuditPayload,
+          auditEventType, auditOperator, auditResult, auditResultClass, formatDate,
           primaryLabels, secondaryLabels, annotators, adjudicatorOptions, uploadedDocuments
         };
       }
@@ -6844,6 +6785,13 @@
     app.component('proposition-annotate', PropositionAnnotate);
     app.component('relation-annotate', RelationAnnotate);
     app.component('proposition-adjudicate', PropositionAdjudicate);
+    // P3（T11/T12）
+    app.component('relation-adjudicate', RelationAdjudicate);
+    // P3（T15/T16/T19）
+    app.component('export-view', ExportView);
+    app.component('result-view', ResultView);
+    app.component('guide-manage', GuideManage);
+    app.component('error-banner', ErrorBanner);
 
     app.mount('#app');
   </script>

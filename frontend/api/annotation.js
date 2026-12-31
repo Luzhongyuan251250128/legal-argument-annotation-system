@@ -9,9 +9,9 @@
  * 旧写方法 `saveAnnotations`（`PUT /tasks/:id/annotations`）与 `submitAnnotations`
  * （`POST /tasks/:id/annotations/submit`）已随 T8/T10 清零并删除（P2 写批 410 `GONE_USE_VERSIONED_ANNOTATION_API`）。
  *
- * 旧读方法仍保留（P3 读/导出批 410，不早于 P3）：
- * - `getAnnotations`（`GET /tasks/:id/annotations`）、`getFinalAnnotations`（`GET /tasks/:id/final`），
- *   仅旧结果页（T16 前的兼容只读查阅）使用；新页面读结果走 `GET …/result`（P3 T16）。
+ * 旧读方法 `getAnnotations`（`GET /tasks/:id/annotations`）与 `getFinalAnnotations`
+ * （`GET /tasks/:id/final`）已随 T16 清零并删除（P3 读/导出批 410 `GONE_USE_VERSIONED_ANNOTATION_API`）：
+ * 结果只读查阅改走 `GET /tasks/:taskId/documents/:documentId/result`（见 `api/exports.js`）。
  */
 import { http, idempotencyHeaders } from './http.js';
 
@@ -84,13 +84,12 @@ export const saveAnnotationDiagram = (taskId, documentId, payload) =>
   http.put(`/tasks/${taskId}/documents/${documentId}/annotation-diagram`, payload);
 
 /* ---------------------------------------------------------------------------
- * 旧读路径（P3 读/导出批 410；T16 清零后删除，当前仅供旧结果页只读查阅）
+ * 旧读路径已清零（P3 读/导出批 410；T16 删除）
+ *
+ * `getAnnotations`（`GET /tasks/:id/annotations`）与 `getFinalAnnotations`（`GET /tasks/:id/final`）
+ * 已随 T16 清零并删除：结果只读查阅改走 `GET /tasks/:taskId/documents/:documentId/result`
+ * （`api/exports.js` 的 `getFinalResult`）。
  * ------------------------------------------------------------------------- */
-
-/** 读当前标注（旧契约；P3 读批 410，T16 清零后删除） */
-export const getAnnotations = (id) => http.get(`/tasks/${id}/annotations`);
-/** 读最终裁定结果（旧契约；P3 读批 410，T16 清零后删除，改用 `GET …/result`） */
-export const getFinalAnnotations = (id) => http.get(`/tasks/${id}/final`);
 
 export const annotationApi = {
   getPropositionVersionCurrent,
@@ -99,9 +98,7 @@ export const annotationApi = {
   getRelationVersionCurrent,
   saveRelationVersionCurrent,
   submitRelationVersion,
-  saveAnnotationDiagram,
-  getAnnotations,
-  getFinalAnnotations
+  saveAnnotationDiagram
 };
 
 export default annotationApi;

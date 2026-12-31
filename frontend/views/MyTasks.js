@@ -6,8 +6,8 @@
  *   `myRoles.length>0` 的文书；字段 camelCase `taskDocuments`（非 `task_documents`）；
  * - 按 `taskDocuments[]` 与 `docState` 展示入口（`resolveDocumentEntry`），入口显隐仅为体验，
  *   权限以服务端 403 为准；
- * - `PENDING_RELATION_ADJUDICATION`/`RELATION_ADJUDICATING` 的关系裁定工作台按分期在 P3 提供（T11），
- *   当前只提示等待，不提供入口。
+ * - `PENDING_RELATION_ADJUDICATION`/`RELATION_ADJUDICATING` 的关系裁定工作台已在 P3（T11）提供：
+ *   裁定人的文书入口指向 `rel-adjudicate`；标注者与无角色成员仍只读等待（`resolveDocumentEntry`）。
  *
  * `data-testid`：`my-tasks`、`task-row-<taskDocumentId>`、`task-row-entry-<taskDocumentId>`。
  */

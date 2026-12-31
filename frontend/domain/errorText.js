@@ -98,6 +98,15 @@ export function describeError(err) {
       text = '未找到草稿，请先保存草稿。';
     } else if (bizCode === 'CONFLICT_EXPORT_TASK_NOT_READY') {
       text = '任务尚未全部裁定，无法导出。';
+    } else if (bizCode === 'CONFLICT_RESULT_NOT_AVAILABLE') {
+      text = '文书尚未裁定或尚无只读快照，结果暂不可查阅。';
+      hint = '请在文书状态变为“已裁定/已导出”后再查阅。';
+    } else if (bizCode === 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED') {
+      text = '当前状态不允许该操作。';
+      hint = '请刷新页面查看最新状态后重试。';
+    } else if (bizCode === 'CONFLICT_GUIDELINE_VERSION_EXISTS') {
+      text = '指南版本号已存在，不能重复发布。';
+      hint = '请确认版本号或使用版本冲突确认参数。';
     }
   } else if (status === 422 || (bizCode && bizCode.indexOf('VALIDATION_') === 0)) {
     title = '校验未通过';
@@ -170,4 +179,45 @@ export function blockingItemsOf(err) {
   if (!data || typeof data !== 'object') return [];
   const items = Array.isArray(data.blockingItems) ? data.blockingItems : [];
   return items.filter(item => item && typeof item === 'object');
+}
+
+/**
+ * `granularityHint`（`GranularityReport`，表 6-4b）展示行列：**只提示、不预选、不阻断、不影响排序**
+ * （D-10、TBD-02）。字段缺失时返回 `[]`（不推断）。
+ * @param {*} hint
+ * @returns {string[]}
+ */
+export function granularityLines(hint) {
+  if (!hint || typeof hint !== 'object') return [];
+  const lines = [];
+  const diff = hint.diffPercent === undefined || hint.diffPercent === null ? null : hint.diffPercent;
+  const threshold = hint.thresholdPercent === undefined || hint.thresholdPercent === null ? null : hint.thresholdPercent;
+  if (diff !== null || threshold !== null) {
+    lines.push('粒度差异 ' + (diff === null ? '—' : diff) + '% / 阈值 '
+      + (threshold === null ? '—' : threshold)
+      + '%（仅提示，不阻断、不预选、不影响排序）');
+  }
+  if (hint.exceeded === true) {
+    lines.push('已超过阈值提示码：' + (hint.hintCode || 'HINT_GRANULARITY_DIVERGENCE'));
+  }
+  if (hint.blocking === true) {
+    // 冻结口径 blocking 恒为 false；若服务端返回 true 仅展示提示，前端仍不阻断
+    lines.push('服务端标记 blocking=true（前端仍不阻断，以服务端校验为准）');
+  }
+  return lines;
+}
+
+/**
+ * `WorkspaceWarning[]`（`{code, message}`）→ 展示行；缺失时返回 `[]`。
+ * @param {*} warnings
+ * @returns {Array<{code:string, message:string}>}
+ */
+export function warningLines(warnings) {
+  if (!Array.isArray(warnings)) return [];
+  return warnings
+    .filter(w => w && typeof w === 'object')
+    .map(w => ({
+      code: w.code ? String(w.code) : '',
+      message: w.message ? String(w.message) : (w.code ? String(w.code) : '')
+    }));
 }

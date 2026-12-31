@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
   describeError, readError, validationIssuesOf, failedChecksOf, blockingItemsOf,
+  granularityLines, warningLines,
   GONE_MESSAGE, FAILED_CHECK_TEXT, BLOCKING_KIND_TEXT
 } from '../domain/errorText.js';
 import { buildSourceHtml, escapeHtml } from '../domain/sourceRender.js';
@@ -99,6 +100,44 @@ test('blockingItemsOf 读取 409 CONFLICT_PENDING_ITEMS 的 data.blockingItems�
   assert.equal(items[0].kind, 'PENDING_RELABEL');
   assert.equal(items[0].blockingType, undefined, '字段名是 kind 而非 blockingType');
   assert.deepEqual(blockingItemsOf(null), []);
+});
+
+test('P3 新增 409 文案：结果不可查阅 / 导出未就绪 / 状态与指南版本冲突', () => {
+  const notAvailable = describeError(httpError({ status: 409, bizCode: 'CONFLICT_RESULT_NOT_AVAILABLE' }));
+  assert.equal(notAvailable.title, '操作冲突');
+  assert.match(notAvailable.message, /结果暂不可查阅/);
+  assert.match(describeError(httpError({ status: 409, bizCode: 'CONFLICT_EXPORT_TASK_NOT_READY' })).message, /尚未全部裁定/);
+  assert.match(describeError(httpError({ status: 409, bizCode: 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED' })).message, /当前状态不允许/);
+  assert.match(describeError(httpError({ status: 409, bizCode: 'CONFLICT_GUIDELINE_VERSION_EXISTS' })).message, /版本号已存在/);
+  // 409 版本失配仍是唯一的“刷新重载”类
+  assert.equal(notAvailable.reload, false);
+});
+
+test('T17 granularityHint/warnings 统一提示行（只提示、不阻断、不预选）', () => {
+  const lines = granularityLines({
+    diffPercent: 12.5,
+    thresholdPercent: 10,
+    exceeded: true,
+    blocking: false,
+    hintCode: 'HINT_GRANULARITY_DIVERGENCE'
+  });
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /12\.5%/);
+  assert.match(lines[0], /10%/);
+  assert.match(lines[0], /不阻断、不预选、不影响排序/);
+  assert.match(lines[1], /HINT_GRANULARITY_DIVERGENCE/);
+
+  assert.deepEqual(granularityLines(null), []);
+  assert.deepEqual(granularityLines({}), []);
+  // 服务端若返回 blocking=true，前端仍只展示提示（不阻断）
+  const blocked = granularityLines({ diffPercent: 20, thresholdPercent: 10, blocking: true });
+  assert.equal(blocked.length, 2);
+  assert.match(blocked[1], /前端仍不阻断/);
+
+  const warns = warningLines([{ code: 'WARN_PENDING_REMAP', message: '存在待重映射命题' }, null, { code: '' }]);
+  assert.equal(warns.length, 2);
+  assert.equal(warns[0].code, 'WARN_PENDING_REMAP');
+  assert.deepEqual(warningLines(null), []);
 });
 
 test('sourceRender：每行一个 <p>，命题与检索命中用 <mark>，HTML 已转义', () => {

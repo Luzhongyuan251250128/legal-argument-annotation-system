@@ -88,10 +88,18 @@ test('task：resolveDocumentEntry 按 docState + myRoles 分流（不判定裁�
   assert.equal(resolveDocumentEntry({ docState: 'PENDING_PROPOSITION_ADJUDICATION', myRoles: ['ADJUDICATOR'] }).view, 'prop-adjudicate');
   assert.equal(resolveDocumentEntry({ docState: 'PROP_ADJ_SUSPENDED', myRoles: ['ADJUDICATOR'] }).view, 'prop-adjudicate');
   assert.equal(resolveDocumentEntry({ docState: 'RELATION_ANNOTATING', myRoles: ['ANNOTATOR'] }).view, 'rel-annotate');
-  // 关系裁定工作台按分期在 P3 提供（T11）：P2 只提示等待，不提供入口
+  // P3 T11：关系裁定工作台已提供入口（PENDING_RELATION_ADJUDICATION / RELATION_ADJUDICATING）
   const relationAdj = resolveDocumentEntry({ docState: 'PENDING_RELATION_ADJUDICATION', myRoles: ['ADJUDICATOR'] });
-  assert.equal(relationAdj.view, null);
-  assert.equal(relationAdj.disabled, true);
+  assert.equal(relationAdj.view, 'rel-adjudicate');
+  assert.equal(relationAdj.disabled, false);
+  assert.equal(resolveDocumentEntry({ docState: 'RELATION_ADJUDICATING', myRoles: ['ADJUDICATOR'] }).view, 'rel-adjudicate');
+  // 标注者在关系裁定阶段只读等待（不判定裁定结果）
+  const annotatorWait = resolveDocumentEntry({ docState: 'RELATION_ADJUDICATING', myRoles: ['ANNOTATOR'] });
+  assert.equal(annotatorWait.view, null);
+  assert.equal(annotatorWait.disabled, true);
+  assert.match(annotatorWait.reason, /关系裁定由裁定人进行/);
+  // 无角色成员等待
+  assert.equal(resolveDocumentEntry({ docState: 'PENDING_RELATION_ADJUDICATION', myRoles: [] }).view, null);
   assert.equal(resolveDocumentEntry({ docState: 'ADJUDICATED', myRoles: ['ANNOTATOR'] }).view, 'result');
   assert.equal(resolveDocumentEntry({ docState: 'TERMINATED', myRoles: ['ANNOTATOR'] }).disabled, true);
   assert.equal(resolveDocumentEntry({}).view, null);

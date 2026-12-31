@@ -78,10 +78,9 @@ export function hasRole(myRoles, role) {
 /**
  * 文书入口分流（纯函数；不判定裁定结果，只按 `docState` + `myRoles` 给入口）。
  * 返回值 `{view, label, disabled, reason}`：
- * - `view` 为可进入的视图 id（`prop-annotate` / `prop-adjudicate` / `rel-annotate` / `result`），
- *   不可进入时为 `null`；
- * - `PENDING_RELATION_ADJUDICATION` / `RELATION_ADJUDICATING` 的关系裁定工作台按分期在 P3 提供（T11），
- *   P2 只提示等待，不提供入口。
+ * - `view` 为可进入的视图 id（`prop-annotate` / `prop-adjudicate` / `rel-annotate` /
+ *   `rel-adjudicate`（P3 T11）/ `result`），不可进入时为 `null`；
+ * - 入口显隐仅为体验，权限与状态以服务端为准（403/409 由页面 `ErrorBanner` 展示）。
  * @param {{docState?:string,myRoles?:string[]}} doc
  * @returns {{view:string|null,label:string,disabled:boolean,reason:string}}
  */
@@ -113,10 +112,9 @@ export function resolveDocumentEntry(doc) {
     return { view: null, label: '等待关系标注', disabled: true, reason: '当前账号在本文书无角色。' };
   }
   if (state === 'PENDING_RELATION_ADJUDICATION' || state === 'RELATION_ADJUDICATING') {
-    if (isAdjudicator) {
-      return { view: null, label: '关系裁定工作台（P3 提供）', disabled: true, reason: '关系裁定工作台在 P3 阶段提供，当前仅可等待。' };
-    }
-    return { view: null, label: '等待关系裁定', disabled: true, reason: '关系裁定由裁定人进行。' };
+    if (isAdjudicator) return { view: 'rel-adjudicate', label: '进入关系裁定 →', disabled: false, reason: '' };
+    if (isAnnotator) return { view: null, label: '关系裁定中 · 只读', disabled: true, reason: '关系裁定由裁定人进行。' };
+    return { view: null, label: '等待关系裁定', disabled: true, reason: '当前账号在本文书无角色。' };
   }
   return { view: null, label: '—', disabled: true, reason: '未知文书状态：' + (state || '空') };
 }

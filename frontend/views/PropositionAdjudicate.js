@@ -25,6 +25,7 @@ import { docStateText } from '../stores/task.js';
 import { describeError, BLOCKING_KIND_TEXT } from '../domain/errorText.js';
 import VersionCompare from '../components/VersionCompare.js';
 import ErrorBanner from '../components/ErrorBanner.js';
+import GranularityHint from '../components/GranularityHint.js';
 
 const ACTION_TEXT = {
   ADOPT: '采用该版本',
@@ -36,7 +37,7 @@ const ACTION_TEXT = {
 
 export default {
   name: 'PropositionAdjudicate',
-  components: { VersionCompare, ErrorBanner },
+  components: { VersionCompare, ErrorBanner, GranularityHint },
   props: {
     taskId: { type: [String, Number], required: true },
     documentId: { type: [String, Number], required: true },
@@ -236,10 +237,7 @@ export default {
             <div v-for="(w, i) in warnings" :key="i" class="muted" style="font-size:12px" :data-warning-code="w.code">
               {{ w.code }} · {{ w.message }}
             </div>
-            <div v-if="granularity" class="muted" style="font-size:12px;margin-top:6px" data-testid="adj-granularity-hint">
-              粒度差异 {{ granularity.diffPercent }}% / 阈值 {{ granularity.thresholdPercent }}%（不阻断、不预选、不影响排序）
-              <template v-if="granularity.exceeded"> · 提示码 {{ granularity.hintCode }}</template>
-            </div>
+            <granularity-hint :hint="granularity" :show-warnings="false" testid="adj-granularity-hint"></granularity-hint>
           </div>
         </article>
 
