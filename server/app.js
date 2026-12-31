@@ -8,17 +8,22 @@
  *   （import 不 listen；`npm start` 仍为 `node app.js`）。
  * - 中间件顺序：trust proxy → kernel `traceMiddleware`（写 `req.traceId`、回 `X-Trace-Id`，旧路由也生效）
  *   → cors → json/urlencoded → `/health` → 静态前端 → 路由 → kernel `notFoundHandler` + `errorHandler`。
- * - 路由装配：保留路由（auth/users/admin/labels/teaching）+ 旧过渡路由（410 批次开关）+
+ * - 路由装配：保留路由（auth/users/admin/labels）+ 旧过渡路由（410 批次开关）+
  *   6 个模块 router（task/annotation/adjudication/export/teaching/guide，均以 authRequired 挂载）。
  * - P3（T11/T12）：`/exports` 静态目录**已移除**（`GET /exports/*` 未命中走 kernel 404）；
  *   旧裁定路由 `POST /tasks/:id/adjudicate` 已删除（404）；保留路由与 `/health` 统一切
  *   kernel/http 信封 `{code,bizCode,message,data,traceId}`。
+ * - P4（T13）：旧教学路由 `server/routes/teaching.js`（`GET/POST /teaching/practice`）已删除，
+ *   教学端点整体由 teaching 模块 router 承接（`/teaching/practices…`）；旧单数路径走 kernel 404。
+ * - 静态前端托管（P4/T20）：`frontend/dist/index.html` 存在时优先托管 Vite 产物目录 `frontend/dist`，
+ *   否则回退现有 `frontend/`（源码开发模式不变）；不影响 `/api` 与同源业务路由。
  * - 旧接口 410 批次：环境变量 `LEGACY_410_BATCHES`（默认空 = 全部未启用）；
  *   可用批次见 `server/routes/legacy410.js`（P3 建议值见 `server/.env.example`）。
  */
 
 require('dotenv').config();
 
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
@@ -26,6 +31,18 @@ const cors = require('cors');
 const { createContainer, loadKernel } = require('./container');
 const { createLegacy410, resolveBatches } = require('./routes/legacy410');
 const { authRequired } = require('./middleware/auth');
+
+/**
+ * 解析前端静态托管根目录（P4/T20）：`<frontendDir>/dist/index.html` 存在 → 托管 `dist`，
+ * 否则回退现有源码目录（不影响 `/api` 与同源业务路由）。
+ * @param {string} [frontendDir] 前端根目录（缺省 `server/../frontend`；测试可注入临时目录验证两分支）
+ * @returns {string} 绝对目录路径
+ */
+function resolveFrontendStaticRoot(frontendDir) {
+  const root = typeof frontendDir === 'string' && frontendDir !== '' ? frontendDir : path.join(__dirname, '..', 'frontend');
+  const distDir = path.join(root, 'dist');
+  return fs.existsSync(path.join(distDir, 'index.html')) ? distDir : root;
+}
 
 /**
  * 构造 express 应用。
@@ -72,8 +89,9 @@ function createApp(deps = {}) {
     ),
   );
 
-  // 前端静态页面：访问 / 直接打开 index.html
-  app.use('/', express.static(path.join(__dirname, '..', 'frontend')));
+  // 前端静态页面：`frontend/dist/index.html` 存在时优先托管 Vite 构建产物，否则回退现有 `frontend/`
+  const staticRoot = resolveFrontendStaticRoot();
+  app.use('/', express.static(staticRoot));
 
   /* ---------------- 保留路由（P3 统一切 kernel/http 信封） ---------------- */
 
@@ -94,7 +112,7 @@ function createApp(deps = {}) {
     guideQueryPort: container.ports.guideQueryPort,
     legacy410,
   }));
-  app.use('/teaching', authRequired, require('./routes/teaching'));
+  // P4：旧 `routes/teaching.js`（GET/POST /teaching/practice）已删除；教学端点由 teaching 模块 router 承接
 
   /* ---------------- 旧过渡路由（410 批次开关；P3 清理旧实现，未启用时 kernel 404） ---------------- */
 
@@ -138,3 +156,4 @@ if (require.main === module) {
 
 module.exports = app;
 module.exports.createApp = createApp;
+module.exports.resolveFrontendStaticRoot = resolveFrontendStaticRoot;

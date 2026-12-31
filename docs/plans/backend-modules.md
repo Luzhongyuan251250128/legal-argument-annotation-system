@@ -1,5 +1,7 @@
 # backend-modules 工作计划
 
+> 修订记录（2026-12-31，P4/T13 本版，backend-modules）：新增 §8 P4 交付记录——T13 教学模块全部端点落地（`TeachingService`/`TeachingRepo`/机器差异/统计/CSV·PDF 渲染），适配 db `database/teaching_schema.sql` 15 表；旧 `GET/POST /teaching/practice` 按 lead 裁决下线为 404（删除 `server/routes/teaching.js`）；`server/app.js` 静态托管改为 `frontend/dist` 优先、回退 `frontend/`；删除已零引用的 `modules/shared/notImplemented.js`；T13 状态改为已完成（裁剪口径见 spec §2.2(g)/§10.4）；验证数字更新。
+>
 > 修订记录（2026-12-28，本版）：按已裁决口径与六份答案更新——原 §4 B1–B5 全部转为"已裁决（2026-12-28）/冻结默认"；T1–T14 补入冻结路径/DTO/错误码/410 批次/旧 reset 与 deactivate 语义/账号级权限/`TaskAccessPort` 两方法/`resetToDraft`/审计 action 映射/测试库与切库时序；新增 T15（容器装配、切库窗口与旧 `audit_logs`/deactivate/新增 `can-export` 同批改造）；§2 顺序、§3 里程碑、§5 交接物、§6 风险已完整复核。
 > 修订记录（2026-12-28，前版）：修正任务可执行性与一致性——T3 替代端点数量、T4 文件清单、T5/T6 端口方法/action 数、T8 乐观锁断言归属、T9 前置依赖、T10 验收 TC 映射、T11 旧 exports 410 启用时机、T12 admin.js 边界、B1/B2 口径与 410 切换顺序。
 
@@ -87,7 +89,7 @@
 - 前置：T3、T10、T11、T15（P3 收尾）、T4；kernel http/identity/audit 完整；frontend-dev P3 页面完成并清零 T15/T16。
 - 完成：`grep "UPDATE tasks\|UPDATE task_documents" server/` 仅命中 task 模块 WorkflowPort 实现；`server/modules/**/api` 0 条 SQL；TC-UC12-01～17 全量通过；旧写路径 P2 批、旧读/导出路径 P3 批 410；旧裁定路由删除后 404（qa 更新断言并记 GAPS）。
 
-### T13 teaching 模块（P4）
+### T13 teaching 模块（P4）——**已完成（2026-12-31，见 §8）**
 - 目标：`server/modules/teaching/`：`TeachingService`，仅读写 `teaching_*`；教师/学生角色与 `class_id` 校验；按 spec §2.2(g) 最小集端点（练习/标准答案版本/发布下架归档/临时副本/学生作答/机器差异只列不判/教师复评/四维统计/10% 差异度提示/CSV·PDF 导出/针对性练习），字段/bizCode P4 冻结；复用 `domain/granularity` 与 `AnnotationQueryPort` 只读去标识；旧 `teaching_practices` 归档 legacy 只读；旧 `GET/POST /teaching/practice` P4 下线（410 或 404）。
 - 文件：`server/modules/teaching/**`、`server/routes/teaching.js`。
 - 前置：db-migration P4 `teaching_schema.sql`；G-01/G-10 已裁决（P4 细化最小集）；kernel `domain/granularity`；工期不足按 RID 优先级裁剪，保 P1–P3。
@@ -199,3 +201,84 @@
   修订后 ADOPT-only/AUTO_PASS-only 可解析终态关系并落到新基线集端点。
 - **验证（qa P3 测试工作区）**：`test:unit` 146 pass、`test:integration` 43 pass、`test:e2e` 41 pass、`test:contract` 51 pass；
   `lint` 0 errors / 33 warnings；`depcruise` 0 errors / 0 warnings / 1 info。
+
+## 8. P4 交付记录（2026-12-31，T13 教学模块）
+
+### 8.1 交付文件（均在本角色授权路径内）
+
+- `server/modules/teaching/repo/index.js`：`TeachingRepo`（`teaching_*` 15 表；唯一 SQL 位置；只读 `users.teaching_role` 校验角色）。
+- `server/modules/teaching/service/index.js`：`TeachingService`（14 方法：`listClasses`/`listPractices`/`createPractice`/`getPractice`/
+  `createAnswerVersion`/`publishPractice`/`unpublishPractice`/`archivePractice`/`submitPractice`/`listSubmissions`/`reviewSubmission`/
+  `getPracticeStats`/`exportPracticeStats`/`createTargetedPractice`）。
+- `server/modules/teaching/service/machineDiff.js`：机器差异只列不判（7 类 `diff_type` + `S/M_CONFUSION` + `blocking:false`）。
+- `server/modules/teaching/service/stats.js`：四维统计 + 典型错误 + 差异度提示汇总。
+- `server/modules/teaching/service/render.js`：CSV（UTF-8 BOM）/ PDF（单页 base14）。
+- `server/modules/teaching/api/index.js`：14 个端点（`/teaching/classes`、`/teaching/practices*`、`/teaching/submissions/:id/reviews`）。
+- `server/app.js`：移除旧 `/teaching` 路由挂载；新增 `resolveFrontendStaticRoot()`（`frontend/dist/index.html` 存在则托管
+  `frontend/dist`，否则回退 `frontend/`）并导出供自检；不影响 `/api` 与同源业务路由。
+- 删除：`server/routes/teaching.js`（旧 `GET/POST /teaching/practice` → 404）、`server/modules/shared/notImplemented.js`（引用清零）。
+
+### 8.2 契约与口径
+
+- 端点/DTO/bizCode 映射/审计 action/裁剪口径**全部冻结在 spec §2.2(g)**（本计划不复述）；实现说明与验证证据见 spec §10。
+- 适配 db `database/teaching_schema.sql`（15 表、零生产 FK 交叉）：练习=`teaching_exercises`、题目+临时副本=`teaching_exercise_items`、
+  发布快照=`teaching_publications`、标准答案/学生作答=`teaching_result_sets`（`result_kind` 区分）、
+  内容=`teaching_propositions`/`teaching_relations`/`teaching_relation_endpoints`、
+  比对/差异/复评=`teaching_comparisons`/`teaching_diff_items`/`teaching_reviews`。
+- 与设计库约束对齐的要点：`chk_tex_published`（发布须有 `deadline_at`，缺则 422 `VALIDATION_REQUIRED_FIELD_MISSING`）；
+  `chk_trs_locked`（`LOCKED`/`SUBMITTED` 须 `submitted_at`，标准答案取确认时间）；`chk_trs_reused`（`REUSED_RESULT` 须
+  `reused_from_task_document_id`）；`chk_tdi_objects`（MISSING/EXTRA 单侧非空、其余双侧非空）；
+  `uk_trs_item_effective`（生成列唯一 → 新标准答案前先 `SUPERSEDED` 旧 `LOCKED`）；`uk_tpub_exercise_class`（再发布 upsert 同一快照行）；
+  `chk_trev_actor`（复评至少一项非空，本实现恒带 `grade`）。
+- 不新增 bizCode（复用 60 码表 + `data.reason` 细分），不新增表、不改 `database/`、不改 kernel/domain/frontend。
+
+### 8.3 验证（2026-12-31 实跑）
+
+| 项目 | 结果 |
+| --- | --- |
+| 教学自检（临时脚本，71 项断言，含 14 端点正/负向） | **71/71 pass**（已删除脚本，不提交） |
+| 复用标准答案自检（临时脚本，16 项断言，`c_tc_uc12_final.sql` 夹具） | **16/16 pass**（已删除脚本，不提交） |
+| `npm --prefix tests run test:unit` | 146 pass / 0 fail / 0 skip |
+| `npm --prefix tests run test:integration` | 44 pass / 0 fail / 0 skip |
+| `npm --prefix tests run test:contract` | 51 pass / 0 fail / 0 skip |
+| `npm --prefix tests run test:e2e` | 42 pass / 0 fail / 0 skip |
+| `npm --prefix tests run lint` | 0 errors / 31 warnings（较 P3 33 条下降） |
+| `npm --prefix tests run depcruise` | 0 errors / 0 warnings / 1 info（no-orphans 仅 `server/domain/types.js`） |
+| `npm --prefix tests run db:bootstrap`（收尾） | exit 0；`tables=27/27`（测试库已恢复 bootstrap 态） |
+| 静态托管两分支 | `frontend/dist/index.html` 存在 → 托管 dist（实测 `GET /` 200）；无 dist → 回退 `frontend/`（临时目录验证） |
+
+### 8.4 遗留 / 需协调
+
+- ~~`laas_app` 授权未含 `teaching_*`~~ 已解决（db P4 已在 `database/grants/app_account_grants.sql` §4 补齐 15 张 `teaching_*` CRUD 并实测）；前端 T18/qa 教学 TC 均已落地。
+- `teaching_*` 无「针对性练习来源列」「作答内容哈希列」：分别以 `description` 与内容哈希比对替代（如需列级留痕请 db 追加迁移）。
+- 教学 PDF 无 CJK（base14 字体限制），中文内容以 CSV 为准。
+- 前端教学页面（frontend-dev T20 范围）与 qa 教学 TC（`tests/e2e/teaching/`）未落地；本角色已冻结契约 + 自检证据供对齐。
+
+### 8.5 P4 收尾修复（2027-01-01，backend-modules；对应 tests/GAPS.md GAP-027/028/029）
+
+- 改动文件（仅 `server/**` 与本角色 docs）：`server/modules/teaching/service/index.js`（GAP-028 班级归属必填二选一判定、
+  GAP-029 学生详情 `mySubmissions[].latestReview` 回填最新复评并按学生视图去 `reviewerId`）、
+  `server/modules/teaching/service/machineDiff.js`（GAP-027 `RELATION_NESTING` 判定口径修复：同类型 + `kindKey` 不同 + 至少 1 个共有端点，
+  共有端点数降序贪心；新增 `sharedEndpointCount`）、`docs/specs/backend-modules.md`（§2.2(g) 入参/`mySubmissions` 口径、§10.5）、
+  `docs/plans/backend-modules.md`（本节）。
+- 不变量：既有 6 类 `diff_type` 语义与 #8/#11 样例逐项不变；`machineDiff` 仍只列不判（`blocking:false`/`judged:false`）；
+  `teaching_diff_items` 的 `chk_tdi_objects` 不触碰（嵌套项两侧对象 id 均可解析）；不改 `database/`、`frontend/`、`tests/`、kernel/domain。
+- 验证（本机测试库 `argument_annotator_v2_test`，凭据由 `tests/.env` 注入，串行）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 定向 E2E `TC-UC16-03` + `TC-UC17-08` | 9 tests / 8 pass；`TC-UC17-08/3` 转绿；`TC-UC16-03/3` 已 404→422（仅余测试侧 `issues` 精确 deepEqual 少了 `detail` 键，需 qa 放宽为子集断言） |
+| 教学 E2E 全量（15 文件） | 46 tests / 44 pass / 2 fail（两项均测试侧旧断言：`TC-UC16-03/3` 同上；`TC-UC17-04/1` 仍断言「6 类可达 + 无 `RELATION_NESTING` + 计数 0」，需 qa 改 7/7） |
+| 非教学 E2E（uc11/uc12/uc14） | 42 tests / 42 pass |
+| `test:unit` | 150 pass / 0 fail |
+| `test:contract` | 53 pass / 0 fail |
+| `lint` | 0 errors / 31 warnings（与 P4 基线一致） |
+| `depcruise` | 0 errors / 0 warnings / 1 info（92 modules / 146 deps） |
+| `db:bootstrap`（收尾） | exit 0；测试库恢复 bootstrap 态（27 表 + 种子） |
+
+- `RELATION_NESTING` 触发条件/样例（供 qa 7/7 断言）：标准 `r2 = J(p3,p4,RELATION:r1)`、作答 `r2 = J(p3,p4,p5)`（同类型、`kindKey` 不同、
+  共有端点 `p3`/`p4`）→ 1 条 `RELATION_NESTING`（`standardCode/studentCode = 'r2'`、`objectKind:'RELATION'`、`knowledgePoint:'J'`），
+  `teaching_diff_items` 1 行、两侧对象 id 非空；该次提交 `summary.relation` 变为 `{standard:3,student:3,matched:2,missing:0,extra:0}`，
+  命题侧 `EXTRA`（p5）保留；三份样例合并 `DISTINCT diff_type` = 7 类。
+- 遗留/待协调：`tests/e2e/teaching/TC-UC16-03.test.js:193`、`TC-UC17-04.test.js:165-182` 的断言更新属 qa-verify 范围（本角色不改 tests/）；
+  其余无新增遗留；`laas_app` 授权已由 db P4 补齐（原遗留仅保留 `teaching_*` 无来源列/哈希列、PDF 无 CJK）。

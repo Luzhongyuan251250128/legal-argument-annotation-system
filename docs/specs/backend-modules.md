@@ -1,5 +1,7 @@
 # backend-modules 工作 Spec
 
+> 修订记录（2026-12-31，P4/T13 本版，backend-modules）：按 lead P4 裁决与 db `database/teaching_schema.sql`（15 表）落盘教学模块——① §2.2(g) 由「P4 细化」改为**已冻结契约**（14 个端点 + DTO + bizCode 映射 + 只写 `teaching_*` + 审计 action）；② §2.3 #14 旧 `GET/POST /teaching/practice` 定为 **404**（删除旧路由，kernel `notFoundHandler`），不套用 4 个 `GONE_*` 与第 60 码；③ §2 表中 `teaching.js` 行、§4 P4 行改为已完成/交付；④ 新增 §10 P4 实现说明（数据模型、端点与 DTO、错误码映射、裁剪口径、验证命令与结果）。未改任何 P1–P3 冻结路径/bizCode/kernel/domain/frontend。
+>
 > 修订记录（2026-12-31，本版，backend-modules）：按 lead 裁决与 qa `tests/GAPS.md` 回写 P2 缺陷修复口径——① GAP-020：`POST /guides` 冻结为 `parsed.versionNo` 必填（parsed 至少含 versionNo，缺失 422 `VALIDATION_REQUIRED_FIELD_MISSING` `issues[0].field='parsed.versionNo'`，§2.2(c)）；② GAP-016③：`TaskAccessPort.check` 裁定类 action 优先级改为 **NOT_MEMBER → INDEPENDENCE → NOT_ADJUDICATOR**（成员为 ANNOTATOR 且有本文书标注历史且 `users.roles` 含 `adjudicator` → `INDEPENDENCE`；纯标注账号仍 `NOT_ADJUDICATOR`，§2.6）；③ GAP-019：`POST /tasks/:taskId/submit`（E01）失败不写业务审计，仅 401/403 写 `ACCESS_DENIED`（§3.6 已一致）；④ GAP-021：`unique_relation_endpoints` 按 DDL 列写（`baseline_prop_set_id`、`endpoint_type∈{UNIQUE_PROPOSITION,UNIQUE_RELATION}`，无 `guideline_version_id`）；⑤ GAP-022：关系侧 `CONFLICT_UNIQUE_PROPOSITION_SET_NOT_FORMED` 统一带 `data{taskDocumentId, requiredUseCase:'UC-11'}`；⑥ GAP-023：`commitUniqueRelationSet` 对 `ADOPT`/`AUTO_PASS` 未带 `valueJson.relation` 时由 `adoptedVersionId`/候选关系解析终态关系；⑦ 关系版本 DTO 增加 `propositions`（当前唯一命题集端点候选）且 `relations` 为 `RelationGraph[]`，workspace `columns[]` 增 `versionId`/`versionNo`/`status`（见 §8.6）。未改任何冻结路径/bizCode/kernel/domain/db/frontend。
 > 修订记录（2026-12-28，本版）：按已裁决口径与跨智能体答复（`docs/decisions/answers/{backend-modules,kernel-domain,db-migration,frontend-dev,qa-verify,docs-acceptance}.md`，下称"答案"）正式落盘并复核——B1–B5、G-01～G-11 改为"已裁决（2026-12-28）/已确认"；冻结 HTTP 路径/DTO/字段/错误码/权限口径/410 批次/旧 reset 与 deactivate 语义/测试库与切库时序（P1 仍连旧库 `argument_annotator`，P2/P3 切 `argument_annotator_v2`）；同步 kernel 最终口径（`TaskAccessPort.resolveTaskDocumentId` + `check`、`AccessDecision.taskStatus`、`WorkflowPort.resetToDraft`、账号级 `assertCanManageTask/assertCanExport`、`GONE_USE_VERSIONED_ANNOTATION_API` 第 60 码）与旧 `audit_logs`/deactivate 改造同批约束；已完整复核编号、引用、依赖、里程碑与验收标准。
 > 修订记录（2026-12-28，前版）：修正过期/错误引用与口径——§2 表设计交叉引用与 exports 410 时机、§4 阶段范围与 TC 验收、§5.2 路径精确化、§6 G-01/G-03/G-05/G-11、R-01/R-06，与设计第 5/6/7/8 章及现有代码核对一致。
@@ -44,7 +46,7 @@
 | `adjudications.js`：POST /tasks/:id/adjudicate | adjudication | 无适配器；P2 起 410 `GONE_USE_PHASED_ADJUDICATION` + `data.replacementEndpoints` 10 条（T9/T14 清零后；关系裁定视图 T11 在 P3 接入，旧接口无等价物）；P3 删除路由与 `utils/finalVersion.js`；新端点：`/tasks/:taskId/documents/:documentId/relation-adjudication/{workspace\|draft\|submit\|proposition-revisions\|diagram\|expert-referrals}`、`…/proposition-adjudication/{workspace\|draft\|submit\|reopen-personal-finalization}`（方法见设计 §6.2 表 6-1） |
 | `documents.js`：POST /documents/parse、POST /documents/extract-reason | task | **已裁决（B1）**：`POST /documents/parse` 保留改造（增 `textLengthUtf16`）；新增 `POST /documents`、`GET /documents`、`GET /documents/:documentId`、`PUT /tasks/:taskId/documents/:documentId/reason`（correctReason 最终路径）；`POST /documents/extract-reason` 保留改造（传 `taskId+documentId` 时以库内 `source_text` 为准，经 `DocumentService.correctReason` 写 `documents.reason_start/end`，不再 `UPDATE tasks`）；详见 §2.2(d) |
 | `exports.js`：POST /exports；`app.js:32` 静态 `/exports` | export | `POST /exports` → 410 `GONE_USE_TASK_EXPORT_API`，handler 先就绪，**P3 与 T11 新导出端点同批启用**；同批移除静态 `/exports` 目录（`GET /exports/*` 走 kernel 404 处理器）；新增 `POST/GET /tasks/:taskId/exports`、`GET /exports/:exportId/download`（受控下载，审计 `RESULT_VIEW`）、`GET /tasks/:taskId/documents/:documentId/result`；下载仅账号级导出资格（§2.2/§3.4） |
-| `teaching.js`：GET /teaching/practice、POST /teaching/practice | teaching | P4 迁 `teaching_*` 独立表、加 teacher/student 角色与 `class_id` 校验；新教学端点按 §2.2(g) 最小集在 P4 细化冻结；旧 `GET/POST /teaching/practice` 在 P4 教学模块上线时定为 410 或 404（不套用 `GONE_*` 既有码，含新增第 60 码；前端现未调用；旧表已归档 `teaching_practices_legacy`） |
+| `teaching.js`：GET /teaching/practice、POST /teaching/practice | teaching | **P4 已完成（T13）**：旧路由 `server/routes/teaching.js` **已删除**，`GET/POST /teaching/practice` 走 kernel 404 `NOT_FOUND_TASK`（lead P4 裁决：404，不套用 `GONE_*` 既有码与第 60 码）；教学端点全部由 teaching 模块 router 承接（§2.2(g) 冻结）；只写 `teaching_*`（db `teaching_schema.sql` 15 表），teacher/student 角色 + `class_id` 校验；旧 `teaching_practices` 归档 `teaching_practices_legacy` 不读不写 |
 | `admin.js`：GET /admin/users、PUT /admin/users/:id/creator、GET /admin/audit-logs、POST /admin/users/:id/deactivate | kernel+admin（保留） | 新增 `PUT /admin/users/:id/can-export`（body `{grant:boolean}`，响应 `{ok,userId,canExport}`，写 `users.can_export` 并审计 `MEMBER_PERMISSION` / `user.can-export.grant\|revoke`）；`PUT /admin/users/:id/creator` 审计 `user.creator.grant\|revoke`；`POST /admin/users/:id/deactivate` 审计 `user.deactivate`；`GET /admin/audit-logs` 改查新列（§2.5）；P3 统一切统一信封，非管理员与指南写统一 403 `FORBIDDEN_NOT_GUIDE_ADMIN`（表 6-8 唯一 admin 拒绝码，语义扩为"非系统管理员"）；旧 `audit_logs` 读写改造与 db 切表同批 |
 | `server/app.js`（装配） | backend-modules | `createApp(deps?)` 工厂，`module.exports = app; module.exports.createApp = createApp;`，仅 `require.main === module` 时 `app.listen`（import 不 listen；`npm start` 仍 `node app.js`）；`trust proxy`、`cors`、`express.json/urlencoded`；kernel `traceMiddleware`（路由前，写 `req.traceId` 并回 `X-Trace-Id`，对旧路由也生效）；`/health`；`express.static(frontend)`；`/exports` 静态目录 P1 暂留、P3 移除；按批次挂载 10 个旧路由 + 6 个模块 router；`/my-tasks` 兼容重写；末尾 kernel `notFoundHandler` + `errorHandler`（P2 起未知路由 404/500 走 kernel/http；旧保留路由 P3 前仍旧信封） |
 
@@ -163,13 +165,71 @@ TaskDocumentItem = {
 - 响应 data：`{taskId, taskDocumentId, documentId, stage:'PROPOSITION'|'RELATION', docState, docVersion, currentRound, guidelineVersionId, guidelineVersionNo, singleVersionFlag:boolean, columns:[...与对应 workspace columns 同构...]}`。
 - 只读：不改状态、不写审计、无幂等键。
 
-#### (g) P4 教学端点最小集
+#### (g) P4 教学端点最小集（**已冻结，T13 交付**）
 
-- 结论：**P4 细化，先按 RID 最小集**；以下为 P4 开工时冻结字段的候选路径（均 `/teaching/…`，旧 `GET/POST /teaching/practice` 单数路径 P4 下线；bizCode 与字段 P4 定；角色 `teacher`/`student` + `classId` 数据归属校验；仅写 `teaching_*` 表，复用 `server/domain/*` 与 `annotation` 只读端口去标识；差异度只提示不阻断 `blocking:false`）：
-  - `GET /teaching/practices`（按 classId/角色列练习）、`POST /teaching/practices`（教师建练习草稿：标题/说明/标准答案来源与版本/截止/重做次数/classId）、
-  - `POST /teaching/practices/:practiceId/publish`（发布，scope `PRACTICE_PUBLISH` 幂等；下架/归档 `POST …/unpublish` 或 `…/archive` P4 定）、`GET /teaching/practices/:practiceId`（详情 + 标准答案版本）、
-  - `POST /teaching/practices/:practiceId/submissions`（学生作答提交，复用共享 domain 规则）、`GET /teaching/practices/:practiceId/submissions`（教师看作答/机器差异）、
-  - `POST /teaching/submissions/:submissionId/reviews`（教师复评双轨）、`GET /teaching/practices/:practiceId/stats` 与 `GET /teaching/practices/:practiceId/stats/export?format=CSV|PDF`（四维统计 + 导出）。
+- 结论：**已冻结**（不再"P4 细化"）。路径均以 `/teaching` 为前缀（根路径，无 `/api/v1`），全部 `authRequired`；
+  旧 `GET/POST /teaching/practice` 单数路径**已下线为 404**（旧路由文件删除）。实现落 `server/modules/teaching/**`
+  （api 薄控制器 → service → repo），只读写 `teaching_*`（db `database/teaching_schema.sql` 15 表），
+  与生产结果表（tasks/task_documents/annotation_*/unique_*/exports/audit_logs）**零交叉写**；
+  唯一非 `teaching_*` 读取是 `users.teaching_role`（角色校验，只读）与经端口只读指南/已形成唯一集（去标注人标识）。
+- 端点（14 个，冻结）：
+  | # | method + path | 角色 | 说明/成功 DTO |
+  | --- | --- | --- | --- |
+  | 1 | `GET /teaching/classes` | 教师/学生 | 只读班级镜像（外部班级数据只读引用，不建班/加人/分组）：`{items:[{classId, externalClassId, className, term, memberRole}], total}` |
+  | 2 | `GET /teaching/practices?classId=&status=` | 教师/学生 | 教师=所授班级全部练习；学生=本班 `PUBLISHED` + 本人已作答历史（下架后 `entryEnabled:false` 只读可见）；`{items: TeachingPracticeDTO[], total}` |
+  | 3 | `POST /teaching/practices` | 教师 | 建练习草稿（`DRAFT`）：`TeachingPracticeDetailDTO`（见下） |
+  | 4 | `GET /teaching/practices/:practiceId` | 教师/学生 | 详情 + 题目（临时副本原文）+ 标准答案版本 + （学生）本人作答；学生标准答案按 `answerPolicy` 可见性下发 |
+  | 5 | `POST /teaching/practices/:practiceId/answer-versions` | 教师 | 确认标准答案版本（`TEACHER_NEW` / `REUSED_RESULT`），每题生成 `status='LOCKED'` 的 `STANDARD_ANSWER` 版本；`TeachingAnswerVersionDTO` |
+  | 6 | `POST /teaching/practices/:practiceId/publish` | 教师 | 发布（`Idempotency-Key` **必填**，scope `PRACTICE_PUBLISH`/scopeKey `String(practiceId)`）；写 `teaching_publications` 快照；DTO + `replayed` |
+  | 7 | `POST /teaching/practices/:practiceId/unpublish` | 教师 | 下架（`PUBLISHED → UNPUBLISHED`），学生端入口置灰、历史作答只读保留 |
+  | 8 | `POST /teaching/practices/:practiceId/archive` | 教师 | 归档（`DRAFT/UNPUBLISHED → ARCHIVED`），归档后全部写操作阻断 |
+  | 9 | `POST /teaching/practices/:practiceId/submissions` | 学生 | 作答提交（**一次一道题**：`itemId` 必填，单题练习可缺省）；返回 `TeachingSubmissionDTO`（含 `machineDiff`/`granularity`，`replayed`） |
+  | 10 | `GET /teaching/practices/:practiceId/submissions` | 教师/学生 | 教师=全部；学生=仅本人；`{items: TeachingSubmissionDTO[], total}` |
+  | 11 | `POST /teaching/submissions/:submissionId/reviews` | 教师 | 复评（`submissionId` = `teaching_comparisons.id`）；机器结论与人工结论双轨留存；`TeachingReviewDTO` |
+  | 12 | `GET /teaching/practices/:practiceId/stats` | 教师 | 四维统计 + 典型错误 + 10% 差异度提示（`blocking:false`）+ 口径回显 |
+  | 13 | `GET /teaching/practices/:practiceId/stats/export?format=CSV\|PDF` | 教师 | 教学导出（**不进生产导出入口**、不写 `server/exports`）；`CSV` → `text/csv; charset=utf-8`（UTF-8 BOM）；`PDF` → `application/pdf`（单页 base14，英文标签 + 数值） |
+  | 14 | `POST /teaching/practices/:practiceId/targeted-practices` | 教师 | 针对性练习（薄弱知识点 → 新练习草稿）：同班级/同指南/同口径，返回草稿 DTO + `sourcePracticeId` + `targetedKnowledgePointIds` |
+
+- DTO（冻结字段）：
+  - `TeachingPracticeDTO`（列表项，`teaching_exercises` 行）：`{id, classId, title, description, guidelineVersionId, standardSource:'TEACHER_NEW'|'REUSED_RESULT', status:'DRAFT'|'PUBLISHED'|'UNPUBLISHED'|'EXPIRED'|'ARCHIVED', answerPolicy:'NEVER'|'AFTER_SUBMIT'|'AFTER_DEADLINE', deadlineAt, attemptLimit, allowLateSubmit, passScore, statsConfig:{bestAttemptOnly,weakThresholdPercent}, createdBy, publishedBy, publishedAt, createdAt, updatedAt, version, entryEnabled}`。
+  - `TeachingPracticeDetailDTO` = 上面 + `items:[{id, exerciseId, seqNo, itemType:'FULL'|'PROPOSITION_ONLY', sourceDocumentId, copyText, textLengthUtf16, rangeStart, rangeEnd, difficulty, score, suggestedSeconds, version}]` + `standardAnswers:[{id, itemId, versionNo, source, status, reusedFromTaskDocumentId, confirmedBy, confirmedAt, propositions:[{propCode,start,end,text,primaryTypeId,secondaryTypeId}], relations:[{relCode,typeCode,endpoints:[{kind:'PROPOSITION'|'RELATION',ref}]}]}]` + `viewerRole` +（学生）`mySubmissions[]`（= `TeachingSubmissionDTO[]`，含 `latestReview`，学生视图按 `toStudentReviewView` 去 `reviewerId`，与 `GET …/submissions` 侧回显一致）。
+  - `POST /teaching/practices` 入参：`{classId|externalClassId（二选一必填；两者均缺/空串/null → 422 VALIDATION_REQUIRED_FIELD_MISSING，field:'classId'；给出值但班级不存在 → 404 NOT_FOUND_TASK）, title(必填,≤128), description?, guidelineVersionId?(缺省取最新 PUBLISHED), items:[{sourceText(必填,临时副本原文), itemType?, rangeStart?, rangeEnd?, difficulty?, score?, suggestedSeconds?, sourceDocumentId?, knowledgePointIds?, knowledgePointCodes?}] | sourceText(单题简写), deadlineAt?(须晚于当前), maxAttempts(1–9), allowLateSubmit?, passScore?(0–100), answerPolicy?, statsConfig?}`。
+  - `POST …/answer-versions` 入参：`{source:'TEACHER_NEW'|'REUSED_RESULT', items:[{itemId, propositions, relations?, declareNoRelation?, noRelationReason?}] | 单题简写, uniqueRelationSetId?(REUSED_RESULT 必填，取定版结果 DTO 的 `uniqueRelationSet.id`)}`；成功 `{practiceId, versionNo, source, sourceRef:{uniqueRelationSetId, uniquePropositionSetId, taskDocumentId}, items:[{itemId, resultSetId, versionNo, propositionCount, relationCount}]}`（`sourceRef` 不含任何标注人字段）。
+  - `POST …/submissions` 入参：`{itemId?, propositions:[{propCode?, start, end, text?, primaryTypeId?, secondaryTypeId?}], relations?:[{relCode?, typeCode, endpoints:[{kind:'PROPOSITION'|'RELATION', ref}]}], declareNoRelation?, noRelationReason?, timeSpentSeconds?}`。
+  - `TeachingSubmissionDTO`：`{id(=comparisonId), comparisonId, resultSetId, practiceId, classId, itemId, studentId, attemptNo, status:'SUBMITTED', resultKind:'STUDENT_ANSWER', propositions, relations, machineDiff:{blocking:false, judged:false, summary:{proposition:{standard,student,matched,missing,extra}, relation:{...}}, items:[{id, comparisonId, diffType, objectKind:'PROPOSITION'|'RELATION', standardObjectId, studentObjectId, knowledgePointId, suggestion, knowledgePoint, pattern, detail, standardCode, studentCode}], knowledgePoints, alignment:{thetaMatch, matchedPropositions}}, granularity:{blocking:false, thresholdPercent:10, proposition:GranularityReport, relation:GranularityReport|null}, reviewStatus:'PENDING'|'REVIEWED', teacherScore, teacherGrade, teacherComment, reviewedAt, latestReview, submittedAt, replayed}`。
+  - `POST …/reviews` 入参：`{verdict:'CORRECT'|'PARTIAL'|'INCORRECT'(必填), score?(0–100), comment?, itemVerdicts?:[{itemKey, verdict:'CORRECT'|'INCORRECT', knowledgePoint?}]}`；成功 `TeachingReviewDTO` = `{id, comparisonId, submissionId, practiceId, itemId, studentId, reviewerId, score, grade, comment, adjustments:{itemVerdicts, machineItemCount, machineItemKeys, granularity, blocking:false, judged:false}, machineConclusion:{blocking:false, judged:false, diffCount, summary, knowledgePoints, granularity}, reviewStatus:'REVIEWED', createdAt}`。
+  - `GET …/stats` 响应：`{practiceId, classId, guidelineVersionId, declaredConfig:{bestAttemptOnly, weakThresholdPercent}, dimensions:{participation:{expectedStudentCount, denominatorSource:'CLASS_ROSTER', classStudentCount, submittedStudentCount, submittedAttemptCount, participationRate}, scoreDistribution:{reviewedCount, unreviewedCount, scoredCount, unscoredCount, scoreDerivedCount, averageScore, minScore, maxScore, buckets[5]{label,min,max,count}}, itemAccuracy:[{itemId, seqNo, itemType, attempts, effectiveAttempts, reviewedCount, correctCount, accuracy, averageScore}], knowledgePoints:[{knowledgePointId, knowledgePoint(kp_code), name, elementTypeCode, attempts, diffCount, inaccurateCount, accuracy, level:'WEAK'|'OK'}]}, typicalErrors:[{pattern, count, diffTypes, knowledgePoints, suggestions}], granularityHints:{blocking:false, thresholdPercent:10, submittedCount, exceededCount, averageDiffPercent, comparisons[]}, generatedAt}`。
+- bizCode 映射（**不新增码**，全部取既有 60 码表；新增业务语义走 `data.reason`）：
+  | 场景 | HTTP / bizCode | `data` |
+  | --- | --- | --- |
+  | 教师端点非教师角色 | 403 `FORBIDDEN_NOT_CREATOR` | `{reason:'NOT_TEACHER'}` |
+  | 学生端点非学生角色 | 403 `FORBIDDEN_NOT_ANNOTATOR` | `{reason:'NOT_STUDENT'}` |
+  | 非本班（教师/学生）跨班访问 | 403 `FORBIDDEN_NOT_MEMBER` | `{reason:'NOT_CLASS_TEACHER'\|'NOT_IN_CLASS', classId}` |
+  | 练习/班级/题目不存在 | 404 `NOT_FOUND_TASK` | `{resource:'TEACHING_PRACTICE'\|'TEACHING_CLASS'\|'TEACHING_SUBMISSION', id}` |
+  | 状态迁移非法（发布已发布/归档/下架、下架后提交、超时、超次数、答案冻结、指南停用等） | 409 `CONFLICT_STATE_TRANSITION_NOT_ALLOWED` | `{reason:'ALREADY_PUBLISHED'\|'PRACTICE_ARCHIVED'\|'PRACTICE_PUBLISHED_FROZEN'\|'NOT_PUBLISHED'\|'MUST_UNPUBLISH_FIRST'\|'PRACTICE_NOT_PUBLISHED'\|'PAST_DEADLINE'\|'MAX_ATTEMPTS_REACHED'\|'GUIDELINE_VERSION_NOT_PUBLISHED'\|'GUIDELINE_VERSION_DISABLED'\|'DEADLINE_PASSED', ...}` |
+  | 未确认标准答案/无题目/无发布快照 | 409 `CONFLICT_DRAFT_NOT_FOUND` | `{reason:'ANSWER_VERSION_NOT_CONFIRMED'\|'ITEMS_MISSING'\|'PUBLICATION_MISSING'}` |
+  | 幂等键复用（同 key 异 hash） | 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED` | `null` |
+  | 必填缺失（含发布缺 `deadlineAt`、空答案 `propositions`、多题缺 `itemId`、幂等键缺失） | 422 `VALIDATION_REQUIRED_FIELD_MISSING` / `VALIDATION_IDEMPOTENCY_KEY_REQUIRED` | `{issues:[{bizCode, field, detail}]}` |
+  | 命题区间/原句/重叠/类型 | 422 `VALIDATION_OUT_OF_RANGE` / `VALIDATION_NOT_VERBATIM` / `VALIDATION_OVERLAP` / `VALIDATION_TYPE_MISSING` / `VALIDATION_ELEMENT_TYPE_NOT_ALLOWED` | `{issues:[...]}`（`bizCode` = `issues[0].bizCode`） |
+  | 关系结构（类型/元数/嵌套/端点/判重） | 422 `VALIDATION_RELATION_TYPE_NOT_ALLOWED` / `VALIDATION_ARITY_INVALID` / `VALIDATION_NESTING_INCONSISTENT` / `VALIDATION_ENDPOINT_INVALID` / `VALIDATION_DUPLICATE_RELATION_KEY` | `{issues, warnings}` |
+  | 空关系未声明 / 理由过短 | 422 `VALIDATION_EMPTY_RELATION_NOT_DECLARED` / `VALIDATION_REASON_TOO_SHORT` | `{issues:[{bizCode, field, minLength?, actualLength?}]}` |
+  | 动作/枚举非法（状态过滤、题型、难度、答案策略、来源、复评结论、itemVerdicts） | 422 `VALIDATION_ACTION_NOT_ALLOWED` | `{issues:[{bizCode, field, detail, action?}]}` |
+  | 引用目标不存在（指南版本/唯一关系集/知识点/题目） | 422 `VALIDATION_TARGET_UNKNOWN` | `{issues:[{bizCode, field, detail, reason?}]}` |
+  | 导出格式非 CSV/PDF | 422 `VALIDATION_UNSUPPORTED_FORMAT` | `{issues:[{bizCode, field:'format', detail}]}` |
+- 幂等：`POST …/publish` 必带 `Idempotency-Key`（同 key 同 hash → 200 `replayed:true`；异 hash → 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED`；失败回滚不写记录）；学生作答按「同题 + 同学生 + 规范化内容哈希」幂等（同内容重复提交 → 200 `replayed:true` 且不新增结果集）。
+- 审计（复用既有 10 类事件，无 `TEACHING` 类）：写操作成功 `MEMBER_PERMISSION` + action
+  `teaching.practice.create`、`teaching.answer-version.create`、`teaching.practice.publish`、
+  `teaching.practice.unpublish`、`teaching.practice.archive`、`teaching.submission.submit`、
+  `teaching.review.submit`、`teaching.targeted-practice.create`（`result:'SUCCESS'`，同事务）；
+  统计导出成功 `RESULT_VIEW` / `teaching.stats.export`（`recordOutsideTx`）；
+  401/403 → `ACCESS_DENIED` / `access.denied` / `DENIED`；其余 409 → 业务 action + `DENIED`、422 → `FAILED`（外置连接）。
+  只读端点（`GET /teaching/classes|practices|…`）成功不写业务审计。
+- 裁剪与口径（如实记录，T13）：
+  - 一次学生提交 = **一道题**（`teaching_result_sets` 按 `item_id` 维度建模）；多题练习按题逐次提交；
+  - `REUSED_RESULT`（复用已裁定/已导出结果）**仅支持单题练习**，且题目临时副本须与来源文书理由区间一致（区间/原句按 BR-75 校验）；只落 `reused_from_task_document_id` 逻辑引用，不写生产表、不存标注人信息；
+  - 针对性练习的来源练习 id 记入新练习 `description`（`teaching_exercises` 无来源列），目标知识点落 `teaching_item_knowledge_points`；
+  - 统计口径 `bestAttemptOnly`/`weakThresholdPercent` 入 `teaching_exercises.stats_scope_json` 并在 `GET …/stats` 回显（BR-80）；超时补交由 `allow_late_submit` 在提交时判定；
+  - 教学 PDF 使用 base14 字体（不含 CJK 字形），文本为英文标签 + 数值，中文内容以 CSV 为准。
 
 #### (h) `GET /auth/me` 最终字段
 
@@ -211,7 +271,7 @@ TaskDocumentItem = {
 | 11 | `GET /tasks/:id/annotations` | `GONE_USE_VERSIONED_ANNOTATION_API`；`['GET /tasks/:taskId/documents/:documentId/proposition-versions/current','GET …/relation-versions/current','GET /tasks/:taskId/documents/:documentId/result']` | T8 / T16 | **P3 读路径批（T8+T16 清零后，不早于 P3）**——P1–P2 旧标注页/结果页"我的标注结果"仍需读 |
 | 12 | `GET /tasks/:id/final` | 同上；`['GET /tasks/:taskId/documents/:documentId/result']` | T16 | **P3 读路径批（T16 清零后，与 T15/后端 T11 同批）** |
 | 13 | `GET /tasks/:id/review` | 同上；`['GET /tasks/:taskId/documents/:documentId/review','…/proposition-adjudication/workspace.columns','…/relation-adjudication/workspace.columns']` | T8 / T9 | **P3 读路径批（T8+T9 清零后；若提前清零可提前，不早于清零）** |
-| 14 | `GET /teaching/practice`、`POST /teaching/practice` | P4 教学模块上线时定为 410 或 404（不套用 `GONE_*` 既有码，含新增第 60 码；前端现未调用，旧表已归档 `teaching_practices_legacy`） | T18 | P4 |
+| 14 | `GET /teaching/practice`、`POST /teaching/practice` | **lead P4 裁决：下线为 404**（旧路由 `server/routes/teaching.js` 已删除，走 kernel `notFoundHandler` → 404 `NOT_FOUND_TASK`；**不套用 4 个 `GONE_*` 与第 60 码**，不登记为 410 清单行；旧表已归档 `teaching_practices_legacy`） | T18 | P4（已完成，T13） |
 
 - 新 bizCode `GONE_USE_VERSIONED_ANNOTATION_API`（HTTP 410）为**已裁决新增第 60 码**（B2）：须由 kernel 写入 `server/kernel/http/errors.js` 的 `BIZ_CODE_HTTP` 410 组并同步 `tests/unit/kernel/http.test.js`，由 docs 回写设计表 6-8 口径；kernel KD-Q1 59 码冻结表尚未含此码，**补登记前旧 annotations 410 批不启用**（handler 无法构造合法 `ServiceResult`）。
 - 不列入 410 的旧路径：`POST /tasks/:id/reset`、`PUT /tasks/:id`（改新语义，见 §2.2(a)）、`POST /tasks`（仅入参收紧，不 410）、`POST /documents/parse`、`POST /documents/extract-reason`（保留改造，§2.2(d)）、`GET /labels`、`GET /tasks/:id/labels`（只读保留，§2.2(c)）。
@@ -346,7 +406,7 @@ TaskDocumentItem = {
 | P1 数据模型与基础设施 | 不动业务写逻辑；`server/db.js` 默认库名改 `argument_annotator_v2`（1 行）；`server/.env.example` 示例更新（`DB_NAME=argument_annotator_v2`、`DB_USER=laas_app`）；**P1 运行期 `server/.env` 仍 `DB_NAME=argument_annotator`（旧库只读，旧页面可运行）**；v2 库仅用于新模块/qa `argument_annotator_v2_test`；`app.js` 在旧库连接下可启动核对；v2 表由 db/qa 在 `argument_annotator_v2_test` 引导验证，旧 `/exports` 静态目录暂留（P3 移除）；`GET /labels` 可直接读 v2 种子验证（正式切 `GuideQueryPort` 在 P2 T4） | 设计 §8.1 P1 验收：`/health`、登录、任务列表、旧标注只读显示、v1.2 种子可查；BR-01～04 种子 | 已裁决：P1 app 连旧库 `argument_annotator`，不依赖 db 在目标库保留旧表/兼容视图；db `schema_v2.sql`（27 表 + 种子 `#1` v1.2）与 kernel `db` 约定 |
 | P2 四阶段状态机与服务层 | ① task：`WorkflowPort.apply` + 15 DocEvent + 9 态/11 态投影、`WorkflowPort.resetToDraft`；`TaskDocumentQueryPort`、`TaskAccessPort`（`resolveTaskDocumentId` + `check`，含 `taskStatus`）、`AssignmentPolicy`、`DocumentService`、成员接口 `PUT …/members`、任务容器端点（§2.2(a)/(b)）、`GET /tasks/:taskId/labels`（经 `GuideQueryPort`）；② guide：`GuideService` 4 方法 + `GuideQueryPort`、`GET /guides`、`GET /guides/:versionId`、`GET /labels` 切 `GuideQueryPort`、`POST/DELETE /labels` 410；③ annotation：命题/关系版本 current/finalize/submit、`AnnotationRepo` 族、`AnnotationResultPort` 骨架、`PUT …/annotation-diagram`、新 `GET …/review`；④ adjudication：`api→service→repo` 拆分、命题裁定 workspace/draft/submit（形成唯一命题集，§2.4）、`reopen-personal-finalization`；旧裁定路由 410 + `replacementEndpoints`；⑤ 旧任务级分配接口 410、旧任务 reset 收紧（迁入 task 模块、`WorkflowPort.resetToDraft`）、旧 annotations **写路径** 410（`GONE_USE_VERSIONED_ANNOTATION_API`）；**旧 annotations 读路径与 `POST /exports` 不 410，继续供 P2 旧页使用**；⑥ 装配收口：`server/container.js`、`server/app.js` `createApp` 工厂与 kernel trace/404/500 挂载、旧 `audit_logs` 读写/`admin.js`/`users.js` deactivate 改造；**`DB_NAME` 切 `argument_annotator_v2` 与本项模块路由切换/审计改造同部署窗口（P2 入口）** | F1（RID-F1-01～12，UC-01/02，BR-01～04）；F2（RID-F2-01～17，UC-03/03.1/05，BR-08～20/50）；F3（RID-F3-01～17，UC-06～09）；UC-11 前置；TC-UC11-10（命题裁定主链）、TC-UC12-01/07a/07b/08/14a/14b/15（状态与权限守卫） | 依赖 db-migration `schema_v2.sql`（27 表 + 种子）+ 夹具 A/A′/B（`database/fixtures/`，固定 id）与 `checks_p2.sql`；依赖 kernel `withTransaction`/`IdempotencyStore`/`PermissionService`+`TaskAccessPort`/`AuditService`/`domain/*`/`http/errors`（含第 60 码）；前端同步切换新接口（T8/T9/T10/T13/T14/T19 清零后按 §2.3 启用对应 410）；§2.2 路径/DTO 已冻结 |
 | P3 裁定硬校验、权限、快照与导出 | ① task：`TaskAccessPort`/`AssignmentPolicy` 全量接入、`TaskMemberRepo` 硬删除 + 审计；② adjudication：`getRelationWorkspace`/`saveRelationDecisions`/`submitRelationAdjudication` 全套（`PendingBlockChecker`、`validateItems`、F4 硬校验、`commitUniqueRelationSet`、`DiagramConsistencyChecker`、`buildFinalSnapshotSource`、`SnapshotService.freeze`、`IdempotencyStore`、`AuditService`）、`revisePropositionSet` + `RESOLVE_RELABEL` 清零、`saveWorkbenchDiagram`、`ExpertReferralService`；③ export：`ExportService.export/listExports/download`（只读快照、任务级、幂等、`CONFLICT_EXPORT_TASK_NOT_READY`）、`ResultQueryService.getFinalResult`（`RESULT_VIEW`）、启用旧 `POST /exports` 410（与 T11 新导出端点同批）；④ 移除 `app.js` 静态 `/exports` 与 `utils/finalVersion.js`，清理 `utils/response.js` 引用后删除；⑤ 全路由接 `PermissionService` 与 `kernel/http` 统一信封/错误码（保留路由 P3 切信封；`/health` 切新形；admin 403 `FORBIDDEN_NOT_GUIDE_ADMIN`）；⑥ **启用旧 annotations 读路径 410（`GET annotations/final/review`，P3 读路径批）**；⑦ 联动 db `grants/app_account_grants.sql` 切换应用账号 `laas_app`（`audit_logs`/`export_snapshots`/`exports` 仅 `SELECT,INSERT`；`exports` 无 UPDATE 需求已确认） | F4（RID-F4-01～14，UC-10～13，BR-44～60/81～84）；F5（RID-F5-01～12，UC-14/15，BR-61～68）；F3 相关（RID-F3-14/15）；TC-UC12-01～17 全部、TC-UC11-10、TC-UC14-12/13、TC-UC09-01 | 依赖 kernel `PermissionService`、`AuditService`、`SnapshotService`、`IdempotencyStore`、`domain/relation`、`domain/diagram`、`domain/proposition`、`domain/granularity`；依赖 db `export_snapshots/idempotency_records/adjudications/adjudication_items/expert_referrals`、C 类夹具 `database/fixtures/c_tc_uc12_*.sql`、`app_account_grants.sql`；下载权限已裁决（仅账号级导出资格） |
-| P4 教学支持 | ① `server/modules/teaching/`：练习设计/标准答案版本/发布下架归档/临时副本、学生作答（复用共享 domain 规则与 `AnnotationQueryPort` 只读去标识）、机器差异只列不判、教师复评双轨、四维统计、10% 差异度提示、CSV/PDF 导出、针对性练习；② 仅写 `teaching_*` 独立表，加 teacher/student 与 `class_id` 校验；③ 旧 `teaching_practices` 归档 legacy 只读；旧 `GET/POST /teaching/practice` P4 下线（410 或 404） | F6（RID-F6-01～20，UC-16～18，BR-69～80） | 依赖 db-migration P4 `teaching_schema.sql`（`teaching_*` 独立表）；依赖 §2.2(g) 最小集在 P4 细化冻结；依赖 kernel `domain/granularity` 与 `domain/*`；依赖外部班级数据只读（U-R3/范围外）；工期不足时按 RID 优先级裁剪，保 P1–P3 |
+| P4 教学支持（**已完成，T13**，见 §10） | ① `server/modules/teaching/`：练习设计/标准答案版本/发布下架归档/临时副本、学生作答（复用共享 domain 规则与 `AnnotationQueryPort` 只读去标识）、机器差异只列不判、教师复评双轨、四维统计、10% 差异度提示、CSV/PDF 导出、针对性练习；② 仅写 `teaching_*` 独立表（15 张），加 teacher/student 与 `class_id` 校验；③ 旧 `teaching_practices` 归档 legacy 只读；旧 `GET/POST /teaching/practice` 已下线为 **404**（旧路由删除） | F6（RID-F6-01～20，UC-16～18，BR-69～80） | 依赖 db-migration P4 `teaching_schema.sql`（已交付 15 表）；§2.2(g) 已冻结；依赖 kernel `domain/granularity` 与 `domain/*`；依赖外部班级数据只读（`teaching_classes`/`teaching_class_members` 镜像）；裁剪口径见 §2.2(g)/§10.4 |
 
 ### 4.1 测试库与切库时序（已裁决，2026-12-28）
 
@@ -620,3 +680,80 @@ TaskDocumentItem = {
 - 验证（2026-12-31，qa P3 测试文件已在工作区）：`test:unit` 146 pass、`test:integration` 43 pass、`test:e2e` 41 pass、
   `test:contract` 51 pass（0 fail / 0 skip）；`lint` 0 errors / 33 warnings；`depcruise` 0 errors / 0 warnings / 1 info。
   另以等价的 HTTP 内联自检覆盖 E05→重开草稿→E06→续存草稿→E07、E06 幂等重放/重复 finalize 409 与 GAP-025 场景。
+
+## 10. P4 实现说明（T13 教学模块，2026-12-31，backend-modules）
+
+### 10.1 交付文件
+
+- `server/modules/teaching/repo/index.js`：`TeachingRepo`（唯一 SQL 位置）——`teaching_classes`/`teaching_class_members`（只读镜像）、
+  `teaching_knowledge_points`/`teaching_item_knowledge_points`、`teaching_exercises`、`teaching_exercise_items`、
+  `teaching_publications`、`teaching_result_sets`、`teaching_propositions`、`teaching_relations`、`teaching_relation_endpoints`、
+  `teaching_comparisons`、`teaching_diff_items`、`teaching_reviews`；唯一非 `teaching_*` 读取为 `users.teaching_role`（只读）。
+- `server/modules/teaching/service/index.js`：`TeachingService`（14 个方法，见 §2.2(g)）。
+- `server/modules/teaching/service/machineDiff.js`：机器差异**只列不判**（7 类 `diff_type`、`pattern:'S/M_CONFUSION'`、`blocking:false`）
+  与 `domain/granularity` 入参映射（纯函数）。
+- `server/modules/teaching/service/stats.js`：四维统计（参与率 / 分数分布 / 逐题正确率 / 知识点掌握）+ 典型错误 + 差异度提示（纯函数）。
+- `server/modules/teaching/service/render.js`：CSV（UTF-8 BOM）/ PDF（单页 base14）渲染（纯函数）。
+- `server/modules/teaching/api/index.js`：14 个端点（薄控制器；`stats/export` 原样回写文件字节与 `Content-Disposition`）。
+- `server/app.js`：移除旧 `routes/teaching.js` 挂载；新增 `resolveFrontendStaticRoot()`——`frontend/dist/index.html` 存在则
+  优先托管 `frontend/dist`（Vite 产物），否则回退 `frontend/`；导出 `module.exports.resolveFrontendStaticRoot` 便于验证两分支。
+- 删除：`server/routes/teaching.js`（旧 `GET/POST /teaching/practice` → kernel 404）、`server/modules/shared/notImplemented.js`
+  （骨架占位工具，引用已清零，depcruise 的 no-orphans info 随之收敛为 1 条）。
+
+### 10.2 复用与边界
+
+- 规则复用：命题区间/原句/重叠 `domain/proposition.OverlapPolicy`；关系结构 `domain/relation.RelationValidator`（`stage:'F3'`）；
+  10% 差异度 `domain/granularity`（`computePropositionGranularity`/`computeRelationStructureGranularity`，`blocking:false`）。
+  服务层不复制任何校验规则（`R-03`）。
+- 只读端口：`GuideQueryPort.getVersionWithTypes`/`findPublishedVersion`（指南版本与类型目录）；
+  `AnnotationQueryPort.getFinalGraph`（复用已裁定结果，去标注人标识）；不依赖 adjudication/export 模块。
+- 生产隔离：只写 `teaching_*`；自检断言 `tasks/task_documents/annotation_versions/propositions/relations/unique_*_sets/export_snapshots/exports`
+  零新增行；复用路径前后生产表计数不变。
+- 审计事件类型复用既有 10 枚举（无 `TEACHING` 类），action 见 §2.2(g)；401/403、409、422 均外置写入并保持统一信封。
+
+### 10.3 验证命令与结果（2026-12-31，本机 MySQL 26.7.0 / 测试库 `argument_annotator_v2_test`）
+
+- 教学自检（临时脚本，已删除，不提交）：加载 `database/teaching_schema.sql`（15 表）+ 造教学最小数据后用
+  `supertest` 打全部 14 个端点 —— **71/71 通过**（含旧 `GET/POST /teaching/practice` → 404 `NOT_FOUND_TASK`、
+  角色/跨班 403、发布幂等与重放、命题/关系 422（OVERLAP/OUT_OF_RANGE/ELEMENT_TYPE/ARITY/EMPTY_RELATION）、
+  机器差异 7 类与 `S/M_CONFUSION`、`blocking:false`、同内容重提 `replayed:true`、复评双轨、四维统计、
+  CSV/PDF 导出与 422 格式、针对性练习、下架/归档阻断、生产表零写入、审计 action 命中）。
+- 复用自检（第二个临时脚本，已删除）：`00_seed_base.sql` + `c_tc_uc12_final.sql`（唯一命题文本按文书原文切片回填）→
+  `REUSED_RESULT` 以 `uniqueRelationSetId=701` 生成标准答案（5 命题 / 3 关系 / 7 端点含 1 嵌套端点、
+  `source='REUSED_RESULT'`、`reused_from_task_document_id=42`、响应无标注人字段）—— **16/16 通过**
+  （另含多题练习复用 422、空答案 422、`MAX_ATTEMPTS_REACHED` 409、同班第二学生独立次数）。
+- 回归：`test:unit` **146 pass**、`test:integration` **44 pass**、`test:contract` **51 pass**、`test:e2e` **42 pass**（0 fail / 0 skip）；
+  `lint` **0 errors / 31 warnings**（较 P3 33 条下降，删旧教学路由后无新增 warning）；`depcruise` **0 errors / 0 warnings / 1 info**。
+- 静态托管两分支：`resolveFrontendStaticRoot()` 在 `frontend/dist/index.html` 存在时返回 `frontend/dist`（本机实测），
+  无 `dist/index.html`（或 `dist` 无 index）时回退前端根目录（临时目录验证）；`GET /` 200 且返回 `index.html`。
+- 测试库状态：两个临时脚本均以 `db:bootstrap` 重建前后收尾，最终已恢复 bootstrap 态（27 表、仅种子）。
+
+### 10.4 遗留问题 / 需协调项
+
+- `teaching_*` 15 表内**无**「针对性练习来源列」与「提交内容哈希列」：来源练习记 `description`、学生作答幂等用
+  「最近一次作答内容哈希比对」实现（见 §2.2(g) 裁剪口径）；如需列级留痕请 db-migration 在后续迁移追加（不在本角色范围）。
+- `teaching_comparisons.machine_stats_json` 承载机器差异明细（含 `pattern`/`knowledgePoint`），`teaching_diff_items`
+  落 7 类差异对象；如后续需要 `S/M_CONFUSION` 可直接查询，需 db 增列（现状经 `machine_stats_json` 可读）。
+- 教学 PDF 受 base14 字体限制不含 CJK（英文标签 + 数值）；若需中文 PDF 需引入字体/渲染依赖（当前不在依赖白名单）。
+- `laas_app` 授权脚本已由 db P4 补齐：`database/grants/app_account_grants.sql` §4 含 15 张 `teaching_*` 的 `SELECT,INSERT,UPDATE,DELETE` 逐表授权（2026-12-31 实测，见 `database/reports/p4_teaching_schema.md` §6）；原“未含 teaching_*”记录作废。
+- 前端教学页面（frontend-dev T18 已按冻结契约对齐）与 qa 教学 TC（`tests/e2e/teaching/` 15 文件 46 项全绿，`tests/GAPS.md` §5、`tests/acceptance/evidence-P4.md`）均已落地；本角色契约与端到端自检证据已对齐。
+
+### 10.5 P4 收尾修复（GAP-027 / GAP-028 / GAP-029，2027-01-01，backend-modules）
+
+| GAP | 结论 | 改动（`server/modules/teaching/service/`） | 可验证口径 |
+| --- | --- | --- | --- |
+| GAP-028 | **已修复** | `index.js` `createPractice`：班级归属必填判定改为「`classId` 与 `externalClassId` 都未给出（缺失/`null`/`''`）」→ 422 `VALIDATION_REQUIRED_FIELD_MISSING`，`data.issues[0] = {bizCode:'VALIDATION_REQUIRED_FIELD_MISSING', field:'classId', detail:'缺少必填字段 classId'}`（与其余 422 issues 同形，含 `detail`）；替换原恒 false 条件 | 缺两者 → 422（不再落 404）；`classId:''`/`null` → 422；仅给 `externalClassId` → 仍可解析（200）；给 `classId` 但不存在 → 仍 404 `NOT_FOUND_TASK`（`resource:'TEACHING_CLASS'`）；均不落库、审计 FAILED 1 行 |
+| GAP-029 | **已修复** | `index.js` `getPractice`：学生分支按 `teachingRepo.listReviews(pool,{exerciseId})` 取该练习全部复评、按 `comparisonId` 取最新（`ORDER BY id ASC` 覆盖式取最大 id），再经 `toStudentReviewView` 回填 `mySubmissions[].latestReview`（去 `reviewerId`，与 `GET …/submissions` 学生侧同源同形）；教师详情/列表视图不变（保留 `reviewerId`） | 学生详情 `mySubmissions[0].latestReview` 非空且 = 最新一次复评（二次复评后 `grade/score/comment` 取最新）；无复评仍为 `null`；教师端不受影响 |
+| GAP-027 | **已修复（`RELATION_NESTING` 可达）** | `machineDiff.js`：新增 `sharedEndpointCount`（`kind:ref` 多重集交集基数）；`RELATION_NESTING` 判定不再用「`multisetKey` 相等 + `kindKey` 不等」（`multisetKey` 已含 `kind` → 恒互斥的死分支），改为**同关系类型 + `kindKey` 多重集不同 + 至少 1 个 `kind:ref` 完全一致的端点**，按共有端点数降序（并列取 `stdIdx`/`stuIdx` 升序）贪心配对；位置在 `RELATION_TYPE`、`RELATION_DIRECTION` 之后、`MISSING/EXTRA` 之前 | 触发样例：标准 `r2=J(p3,p4,RELATION:r1)`，作答 `r2=J(p3,p4,p5)`（无嵌套端点）→ 1 条 `RELATION_NESTING`（`standardCode:'r2'`、`studentCode:'r2'`、`objectKind:'RELATION'`、`knowledgePoint:'J'`、`detail='端点类型标准 PROPOSITION|PROPOSITION|RELATION，作答 PROPOSITION|PROPOSITION|PROPOSITION'`）；`teaching_diff_items` 落 1 行且两侧对象 id 非空；`machineDiff.summary.relation` 由 `{matched:2,missing:1,extra:1}` 变为 `{standard:3,student:3,matched:2,missing:0,extra:0}`（该关系不再计入 MISSING/EXTRA），命题侧 `EXTRA`（p5）不变；7 类 `diff_type` 经 HTTP 全部可达 |
+
+- 既有 6 类语义**未变**：#8 差异样例（`PROPOSITION_BOUNDARY/LABEL/MISSING/EXTRA/RELATION_DIRECTION`，`summary.proposition={4,3,2,2,1}`、
+  `summary.relation={3,2,0,2,1}`）与 #11 S/M 混淆样例（`RELATION_TYPE`+`pattern:'S/M_CONFUSION'`）逐项不变（已用纯函数与 E2E 双向核对）。
+  边界说明：同类型但**无任何共有端点**的作答关系不判为嵌套，仍落 `MISSING`+`EXTRA`（保守口径，避免把不相关关系误配为嵌套差异）。
+- 验证（2027-01-01，本机测试库 `argument_annotator_v2_test`，`tests/.env` 注入凭据，串行）：
+  - 定向：`TC-UC17-08` 3/3 pass（`/3` 转绿）、`TC-UC16-03` 5/6 —— `/3` 已由 404 变 422
+    （`issues[0]={bizCode,field:'classId',detail}`），仅余测试侧断言以 `deepEqual` 精确比对 `issues` 数组（缺 `detail` 键）不匹配，需 qa 放宽为子集断言；
+  - 教学 E2E 全量 15 文件：46 tests / 44 pass / 2 fail（除上条外，`TC-UC17-04/1` 仍断言「6 类可达 + 无 `RELATION_NESTING` + 计数 0」，
+    需 qa 改为 7 类：`DISTINCT diff_type` 含 `RELATION_NESTING`、`diff_type='RELATION_NESTING'` 计数 1、#12 `types` 含 `RELATION_NESTING`；
+    失败点均在测试断言侧，业务断言全通过）；
+  - `test:unit` 150 pass、`test:contract` 53 pass、`lint` 0 errors / 31 warnings、`depcruise` 0 errors / 0 warnings / 1 info。
+  - 测试库收尾：E2E 每例自建/清理教学表；最终已 `db:bootstrap` 回 27 表 + 种子态。
