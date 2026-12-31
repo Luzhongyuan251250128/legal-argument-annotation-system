@@ -95,7 +95,7 @@
 | 附录结构 | 附录 D 改为二级标题；C.3 补“教学数据回流”；2.4 与 3.4 去重 |
 | 测试编号 | 与 `06_追溯矩阵` 对齐：TC-UC10-01、TC-UC14-02、TC-UC13-01 |
 
-> 当前版本：42 页，100 条 RID，40 张表，8 张图；目录已更新。
+> v1.1 评审修订版（2026-11-22）：42 页，100 条 RID，40 张表，8 张图；目录已更新（v1.2 重建后的页数见 §七）。
 
 ## 六、P2 回写记录（v1.2，2026-12-31）
 
@@ -111,3 +111,14 @@
 | 旧接口 410 | 3.1.4 增“旧接口退场（410）”约束：P2 写批 4 类路径（任务级分配、旧 annotations 写、旧裁定、旧标签写）与统一响应形状；不列入 410 的路径；读/导出批属 P3 | `_src/02` 3.1.4 |
 | 追溯矩阵 | A.1 模块列枚举与多包/全局规则、两套 TC 口径、待测试落地口径；A.3 汇总说明；A.5 示例方法名注明以设计注册名为准 | `_src/04` 附录 A |
 | 未在本批处理（后续分期） | 权限矩阵统一格表与下载/账号级权限、字符索引/CORS/安全口径、`SM-C` 归并说明、404/422 与第 60 码入表 6-8（P3/T8）；10% 差异度、教学边界与 Q-07/D-11（P4/T9） | 见 `docs/plans/docs-acceptance.md` T8/T9 |
+
+## 七、P3 回写与收尾记录（v1.2 累积，2026-12-31）
+
+> 依据：`docs/trace/appendix-c-mapping.md`、U-05/U-06/U-10/U-11、KD-Q5 D-05/D-06/D-07/D-10/D-15、BE-Q2、`docs/decisions/decided-baseline.md` §5「GAP 冻结口径」、`tests/GAPS.md` §4（qa-verify 维护，docs 只读引用）。真源为 `_src/01～05`，docx 由 `_build/make_srs.py` 生成（不手改）。
+
+| 修订项 | 结果 | 落点 |
+|---|---|---|
+| P3 主回写（T8，第 7 版 spec） | 权限矩阵 6 角色 × 18 UC 与用例 07 §2.7 逐格一致；导出与下载 U-10；空关系显式豁免与 6 个图示检查项、`PENDING_REMAP` 不阻断；快照同事务冻结、不新增 `diagram_hash` 列；专家裁决开关创建时设定并快照；`SM-C` 归并；字符索引 UTF-16 闭开区间；审计 9 类事件 + `ACCESS_DENIED`（10 个 `event_type`）与 `result` 4 值；`traceId`/`requestHash`/404·422/保留路由 P3 信封/`admin` 403；P3 读与导出批 410；403 次序 `NOT_MEMBER → INDEPENDENCE → NOT_ADJUDICATOR`；E01 失败不写业务审计、`POST /guides` 的 `parsed.versionNo` 必填 | `_src/01` 2.7/3.4/3.5、`_src/02` RID-F1-01/F1-09/F2-01/F2-15、`_src/03` RID-F4-01/07/08/10/12/13/14、`_src/04` 附录 B.2/C.1 Q-05/C.2 D-01 |
+| P3 收尾补记（第 8 版 spec，本轮） | **A.1 第 7 条测试落地口径**按 qa P3 实况更新：26 条 P3 TC 全部落地并实跑通过（`test:e2e` 42 pass / 0 skip、`test:integration` 44 pass、`test:contract` 51 pass），`tests/GAPS.md` GAP-009/014/015/024/025 已 CLOSED，教学 F6 与手测属 P4（未落地）；同步 `make_srs.py` 修订记录 v1.2 行 | `_src/04` A.1 第 7 条；`_build/make_srs.py` 修订记录行 |
+| 重建与核对 | `python _build/make_srs.py` → `法律论证标注与教学支持系统_软件需求规格说明书_v1.2.docx`（Word 统计 49 页 / 25404 字；版本号、文档编号、页眉与文件名一致）；编号集合不变（100 RID） | `需求/` 目录重建件 |
+| 未在本批处理 | 10% 差异度（D-10 改口径）、教学边界与教学导出隔离、Q-07/D-11 条目、附录 C 回写映射清零（C-05、C-22）与终版重建、用户手册/部署/证据索引属 **P4（T9/T11）**；`docs/specs/backend-modules.md` §2.2(c)（GAP-020）与 §3.2（GAP-018）文案由 team-lead 另行处理 | 见 `docs/plans/docs-acceptance.md` T9/T11 |

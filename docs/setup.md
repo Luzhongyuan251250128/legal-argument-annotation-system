@@ -2,7 +2,9 @@
 
 本文档说明如何从零启动「论证标注工作台」（`server/` + `frontend/`），以及目标库 `argument_annotator_v2` 的初始化、迁移、测试库与对账。
 
-> 现行口径：目标库 `argument_annotator_v2`（`database/schema_v2.sql` 默认 **27 表**，启用可选缓存后 **28 表**）；测试库 `argument_annotator_v2_test`；旧库 `argument_annotator`（`database/schema.sql`，12 表）为**历史基线**，仅迁移对照用、**不再用于新装**。数据库命令、环境变量与已知限制以 [`database/README.md`](../database/README.md) 为准；P1 迁移对账实跑结论见 [`database/reports/reconciliation.md`](../database/reports/reconciliation.md)。
+> 现行口径：目标库 `argument_annotator_v2`（`database/schema_v2.sql` 默认 **27 表**，启用可选缓存后 **28 表**）；测试库 `argument_annotator_v2_test`；旧库 `argument_annotator`（`database/schema.sql`，12 表）为**历史基线**，仅迁移对照用、**不再用于新装**。数据库命令、环境变量与已知限制以 [`database/README.md`](../database/README.md) 为准；P1 迁移对账实跑结论见 [`database/reports/reconciliation.md`](../database/reports/reconciliation.md)，P3 应用账号授权与夹具实跑结论见 [`database/reports/p3_grants_fixtures.md`](../database/reports/p3_grants_fixtures.md)。
+>
+> 交付状态（2026-12-31）：**P1/P2/P3 已交付、P4 未交付**，逐期范围与 P4 待改进项见 §八；测试通过/缺口数字只引用 qa-verify 的 `docs/specs/qa-verify.md`、`tests/GAPS.md` 与正式报告。
 
 ## 一、环境要求
 
@@ -69,7 +71,7 @@ mysql ... --default-character-set=utf8mb4 argument_annotator_v2_test < database/
 python database/fixtures/run_constraint_tests.py
 ```
 
-夹具账号明文口令统一为 `test123456`，**仅测试用，不要写进用户手册或生产数据**。`fixtures/legacy-docs.sample.json` 是旧文书回归样例（3 份纯 JSON，不写库；供前端 charIndex/切片/图示渲染回归，期望切片以 `database/README.md` §6 为准）。`argument_annotator_v2_test` 与 qa 的 `tests/db` 共用，并发会互相 DROP/CREATE，请**串行执行**（可用 `TEST_DB_NAME=<另一个 _test 库>` 隔离，需账号有建库/建表权限）。
+夹具账号明文口令统一为 `test123456`，**仅测试用，不要写进用户手册或生产数据**。`fixtures/legacy-docs.sample.json` 是旧文书回归样例（3 份纯 JSON，不写库；供前端 charIndex/切片/图示渲染回归，期望切片以 `database/README.md` §6 为准）。**P3 变体夹具** `database/fixtures/c_tc_uc12_{final,revision,role_cycle,empty_relations}.sql` 为自包含终态，只接在 `00_seed_base.sql` 之后（**不可叠加** `a`/`a_prime`/`b`/`c_base`），覆盖 TC-UC12-02/03/05a/05b/12/13/15 与 TC-UC14-12 前置，见 `database/README.md` §11.2。`argument_annotator_v2_test` 与 qa 的 `tests/db` 共用，并发会互相 DROP/CREATE，请**串行执行**（可用 `TEST_DB_NAME=<另一个 _test 库>` 隔离，需账号有建库/建表权限）。
 
 ### 2.4 迁移与对账（旧库 `argument_annotator` 只读）
 
@@ -100,7 +102,7 @@ cd server
 cp .env.example .env
 ```
 
-编辑 `server/.env`。下表是**目标口径**（切库窗口生效后的取值；P1 阶段仍连旧库时保留旧库 `argument_annotator` 配置，见下方切库时序）：
+编辑 `server/.env`（模板 `server/.env.example` 的示例值即 P3 运行建议值；P4 未交付项见 §八）：
 
 ```ini
 PORT=3000
@@ -112,11 +114,41 @@ DB_NAME=argument_annotator_v2
 JWT_SECRET=change-me-to-a-random-string
 JWT_EXPIRES=7d
 CORS_ORIGIN=*
+# 旧接口 410 批次开关（逗号分隔）
+# - 代码默认：变量未设或留空 = 全部未启用，未启用批次落到 kernel 404（旧实现已在 P3 清理），可回退；
+# - .env.example 示例值 = P3 运行建议值（P2 写批 4 批 + P3 读/导出批 2 批，共 6 批）：
+LEGACY_410_BATCHES=task-assign,annotations-write,adjudicate,labels,exports,annotations-read
+# 可用批次：task-assign、annotations-write、adjudicate、labels（P2 写批）；exports、annotations-read（P3 读/导出批）；
+#           teaching（P4，未启用）
 ```
 
-- **⚠ P1/P2 切库时序**：P1 阶段现有 `server/` 路由**仍连旧库 `argument_annotator`**；把 `DB_NAME` 切到 `argument_annotator_v2` **不得先于 backend P2 路由切换**（须与 P2 路由、旧 `audit_logs` 读写改造同一窗口），窗口由 team-lead 统一排期（与 `database/migrations/checks_p2.sql` 同里程碑）。P1 期间 `argument_annotator_v2` 只用于新模块与 qa 测试库，旧页面继续跑在旧库上（旧库只读保留一阶段）。
-- `DB_USER=laas_app` 为应用最小权限账号，其授权脚本 `database/grants/app_account_grants.sql` 属 **P3** 交付（尚未落盘）；P3 之前本地可先用有权限的账号（如 `database/.env` 里的本地账号），切库前再换 `laas_app`。
-- `server/.env` 已被 `.gitignore` 忽略，切勿提交真实配置。
+- 已无 `LEGACY_STATIC_EXPORTS`：旧 `/exports` 静态目录在 P3 已从 `server/app.js` 移除（`GET /exports/*` 未命中走 kernel 404），开关变量与 `.env.example` 中同名行一并删除。
+- `CORS_ORIGIN` 的目标口径是允许来源列表（禁止 `*`），**当前代码仍是 `cors({ origin: process.env.CORS_ORIGIN || '*' })`（未收窄，`.env.example` 示例值仍为 `*`）**，见 §3.1「CORS」行与 §八「P4 未交付 / 待改进」。
+- **切库时序（`DB_NAME`）**：口径为“`DB_NAME` 切 `argument_annotator_v2` 不得先于 backend P2 路由切换（与旧 `audit_logs` 读写改造同一窗口），窗口由 team-lead 排期（与 `database/migrations/checks_p2.sql` 同里程碑）”。**P2/P3 交付落盘后该前置条件已满足**：`server/app.js` 已装配 6 个模块 router、旧路由已按 410 批次退场，`server/db.js` 默认与 `server/.env.example` 均为 `DB_NAME=argument_annotator_v2`；旧库 `argument_annotator` 仍只读保留一阶段。实际切库窗口以 team-lead 排期为准；本地把 `DB_NAME` 指向 v2 前请先按 `database/README.md` §6/§7 完成迁移与对账，并执行下方授权脚本。
+- `DB_USER=laas_app` 为应用最小权限账号（脚本已交付并实测）：`database/grants/app_account_grants.sql` 为 27 表逐表授权——**24 张常规表 `SELECT/INSERT/UPDATE/DELETE`**，`audit_logs`、`export_snapshots`、`exports` **仅 `SELECT/INSERT`**（越权 `UPDATE`/`DELETE` 实测返回 1142），不授 schema 级通配与任何 DDL/GRANT/FILE/SUPER、不授旧库 `argument_annotator` 权限；建 `'laas_app'@'localhost'` 与 `'laas_app'@'127.0.0.1'` 两个 host。脚本文件内保留口令占位 **`__APP_DB_PASSWORD__`**——**真实口令不入库、不提交**，执行前在本地做替换（替换后的临时文件不入 git，执行命令见下）。
+- `idempotency_records` 保持常规表权限（R-2 收紧留作后续可选项，脚本 §4.2 注释块）；`*_legacy` 归档表保持零权限（脚本 §4.3 注释块）。已裁决口径见 `database/README.md` §11.1 与 `docs/decisions/decided-baseline.md` §2。
+
+授权脚本执行为脱敏命令（仓库根；`<admin_user>` 为具备 `CREATE USER` 与 `GRANT OPTION` 的管理员账号，不是应用运行凭据；库凭据从被忽略的 `database/.env` 注入）：
+
+```bash
+set -a; . ./database/.env; set +a
+sed "s/__APP_DB_PASSWORD__/${APP_DB_PASSWORD}/g" database/grants/app_account_grants.sql \
+  | mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u <admin_user> -p --default-character-set=utf8mb4
+```
+
+- `server/.env` 已被 `.gitignore` 忽略，切勿提交真实配置；不要把替换后的授权脚本、`database/.env`、`server/.env` 提交入库。
+
+### 3.1 安全口径（P3 交付后实值）
+
+| 项 | 口径 | 当前仓库状态（以代码/实测为准） |
+| --- | --- | --- |
+| 登录与口令 | 初始账号密码登录（bcrypt 校验），首次登录后立即改密；修改口令要求新口令 **≥8 位**且不得与当前口令相同（`PUT /users/me/password`） | 已生效（`server/routes/users.js`） |
+| CORS | `CORS_ORIGIN` 配置为允许来源列表（逗号分隔），**禁止 `*`**；HTTPS 部署 | `server/app.js` 仍为 `cors({ origin: process.env.CORS_ORIGIN \|\| '*' })`、`.env.example` 仍 `CORS_ORIGIN=*`，**白名单未实现（安全待改进项，未收窄）**；落地前请勿把服务暴露到公网 |
+| 受控下载 | 仅 `can_export=1` 或 `roles` 含 `creator` 可调用 `POST /tasks/:taskId/exports` 与 `GET /exports/:exportId/download`；无资格 403 `FORBIDDEN_CANNOT_EXPORT`；成功下载记 `RESULT_VIEW` 审计；旧 `/exports` 静态目录下线 | **P3 已交付并验证**：导出/结果/下载端点已实现（`server/modules/export`）；`/exports` 静态目录已从 `server/app.js` 移除（带 token 访问 `GET /exports/*` 走 kernel 404）；P3 读/导出批 410 按 `LEGACY_410_BATCHES`（`.env.example` 六批）启用 |
+| 数据库账号 | 应用账号 `laas_app` 最小权限；`audit_logs`/`export_snapshots`/`exports` 仅 `SELECT/INSERT` | **已交付并实测**：`database/grants/app_account_grants.sql`（见上；实跑结论与逐项验证见 `database/README.md` §11.1、`database/reports/p3_grants_fixtures.md`） |
+| 审计 | 9 类事件 + `ACCESS_DENIED`（10 个 `event_type`）、`result` 4 值；只增不改 | `schema_v2.sql` 已含新列与约束；旧路由 `admin/users/tasks` 的审计读写已按新列改造（P2）；应用账号对 `audit_logs` 仅 `SELECT/INSERT` |
+| 响应信封 | `{code, bizCode, message, data, traceId}`；`traceId` 32 位小写 hex 并回写 `X-Trace-Id` | **P3 已生效**：新模块端点与保留路由（`auth`/`users`/`admin`、`GET /labels`、`GET /tasks/:taskId/labels`）、`/health` 均已切统一信封（qa 契约测试 `tests/contract/http-probe.test.js` 实跑通过） |
+| 旧静态导出目录 | `/exports` 静态目录下线，下载统一走受控端点 | **已下线（P3）**：无 token → 401 `AUTH_REQUIRED`；带 token → kernel 404；`GET /exports/:exportId/download` 由受控端点承载 |
 
 ## 四、安装依赖并启动
 
@@ -138,7 +170,13 @@ npm start
 curl http://localhost:3000/health
 ```
 
-返回 `{"code":0,"message":"ok",...}` 即正常。开发时可用 `npm run dev` 开启文件监听热重启。
+返回统一信封即正常（P3 起 `server/app.js` 已切 kernel/http 信封，qa 契约测试实跑断言）：
+
+```json
+{"code":0,"bizCode":"OK","message":"ok","data":{"ts":1767…},"traceId":"<32 位小写 hex>"}
+```
+
+响应头同时带 `X-Trace-Id`（与 `traceId` 同值）；以实际响应为准。开发时可用 `npm run dev` 开启文件监听热重启。
 
 ## 五、打开页面
 
@@ -153,21 +191,29 @@ curl http://localhost:3000/health
 │  ├─ schema_v2_optional_cache.sql # 可选缓存表 granularity_comparisons（→28 表，P4 启用）
 │  ├─ migrations/                  # 00_preflight / 00_backup.sh / 01_users…10_legacy_tables /
 │  │                               # run_all / verify_migration / 99_rollback.md / sample_old_data.sql（演练用）
-│  ├─ fixtures/                    # 00_seed_base + a / a_prime / b / c_base + legacy-docs.sample.json + run_constraint_tests.py
-│  ├─ reports/                     # reconciliation.md（P1 对账实跑）；preflight_*/verify_* 为运行产物不进 git
+│  ├─ fixtures/                    # 00_seed_base + a / a_prime / b / c_base + c_tc_uc12_*（P3 变体）+ legacy-docs.sample.json + run_constraint_tests.py
+│  ├─ grants/app_account_grants.sql # P3 应用账号 laas_app 授权脚本（占位 __APP_DB_PASSWORD__，口令不入库）
+│  ├─ reports/                     # reconciliation.md（P1 对账）、p3_grants_fixtures.md（P3 授权/夹具实跑）；其余为运行产物不进 git
 │  ├─ schema.sql、reset.sql        # 旧库 argument_annotator 历史基线（12 表），仅迁移对照、不再用于新装
 │  └─ README.md                    # 数据库文件清单、环境变量、命令与已知限制
-├─ frontend/
-│  └─ index.html                   # 单文件前端（Vue 3 + axios，CDN 引入）
-├─ server/
-│  ├─ app.js                       # Express 入口与路由挂载
-│  ├─ db.js                        # mysql2 连接池
+├─ frontend/                       # 原生 ESM 前端（P1–P3 零构建、CDN Vue 3；P4 切 Vite 构建）
+│  ├─ index.html                   # 页面入口（由后端静态托管）
+│  ├─ api/ components/ domain/ stores/ views/ scripts/ tests/  # 接口层、组件、纯函数、状态、视图与自检脚本
+│  └─ package.json                 # `npm --prefix frontend test` / `run check`（无打包脚本）
+├─ server/                         # 后端（Node.js 18 + Express 4 + mysql2 + MySQL 8.0.16+）
+│  ├─ app.js                       # 应用工厂 createApp（trace 中间件、静态托管、路由装配、404/500 处理器；P3 起不再托管 /exports 静态目录）
+│  ├─ container.js                 # 依赖装配（pool / txKernel / permission / audit / snapshot / 六模块）
+│  ├─ db.js                        # mysql2 连接池（DB_NAME 默认 argument_annotator_v2）
+│  ├─ kernel/                      # http（信封/错误码/trace/处理器）、tx（幂等/乐观锁）、identity（7 方法权限）、
+│  │                               # audit（10 个 event_type）、snapshot（只读快照）
+│  ├─ domain/                      # 纯函数：proposition / relation / diagram / granularity
+│  ├─ modules/                     # 六业务模块 api→service→repo：guide / task / annotation / adjudication / export / teaching（+ shared 共享件）
 │  ├─ middleware/auth.js           # JWT 签发与校验
-│  ├─ routes/                      # auth / users / labels / tasks / annotations /
-│  │                               # adjudications / documents / exports / teaching / admin
-│  ├─ utils/                       # 统一响应、裁判理由抽取、最终版本合并
-│  ├─ exports/                     # 导出产物目录（运行时生成，已忽略）
-│  └─ .env.example                 # 环境变量模板
+│  ├─ routes/                      # 保留路由：auth / users / admin / labels / teaching；旧过渡路由：tasks / annotations /
+│  │                               # exports（均按 410 批次开关）；legacy410（410 批次与清单，P3 起旧裁定路由已删除 → 404）
+│  ├─ utils/                       # 仅剩 extract.js（裁判理由抽取）；旧统一响应与最终版本合并已在 P3 清理
+│  ├─ exports/                     # 导出产物目录（运行时生成，已忽略；P3 起不经 HTTP 静态暴露）
+│  └─ .env.example                 # 环境变量模板（含 LEGACY_410_BATCHES=P3 六批；无 LEGACY_STATIC_EXPORTS）
 ├─ docs/                           # 需求/用例/设计基线、已裁决口径、部署文档
 └─ prototype/                      # 界面原型（静态，不参与运行）
 ```
@@ -176,7 +222,24 @@ curl http://localhost:3000/health
 
 - **端口被占用**：修改 `.env` 中的 `PORT`。
 - **上传文书解析失败**：支持 `.pdf` / `.docx` / `.txt`，旧版 `.doc` 需另存为 `.docx`；单文件上限 20MB。
-- **导出文件怎么下载**：生产导出只读快照、由 `exports` 记录管理。按设计（ADR-08 / U-10）旧的静态导出目录下线，下载统一走受控端点 `GET /exports/:exportId/download`，仅 `can_export=1` 或 `roles` 含 `creator` 的账号可导出/下载（否则 403 `FORBIDDEN_CANNOT_EXPORT`），成功下载记 `RESULT_VIEW` 审计；P3 同批切换，P1–P2 以现有路由行为为准。
+- **导出文件怎么下载**：导出只读快照、由 `exports` 记录管理。**P3 已交付**：旧的 `/exports` 静态导出目录已从 `server/app.js` 移除（`GET /exports/*` 走 kernel 404），下载统一走受控端点 `GET /exports/:exportId/download`；导出与下载仅 `can_export=1` 或 `roles` 含 `creator` 的账号可用（否则 403 `FORBIDDEN_CANNOT_EXPORT`），成功下载记 `RESULT_VIEW` 审计，任务成员的只读下载不开放。新端点为 `POST /tasks/:taskId/exports`（创建导出）、`GET /tasks/:taskId/exports`（列表）、`GET /tasks/:taskId/documents/:documentId/result`（结果查阅）、`GET /exports/:exportId/download`（下载）；旧 `POST /exports` 走 410 `GONE_USE_TASK_EXPORT_API`（需启用 `exports` 批次，见 `.env.example`）。
+- **旧接口 410 批次**：`LEGACY_410_BATCHES` 代码默认空（全部未启用，未启用批次落到 kernel 404，可回退）；`.env.example` 的示例值为 P3 六批 `task-assign,annotations-write,adjudicate,labels,exports,annotations-read`（不含 P4 `teaching`）。
+- **口令策略**：初始口令 `123456` 仅用于首次登录，登录后请在「个人信息 → 修改密码」改密（新口令 ≥8 位、不得与当前口令相同）；口令以 bcrypt 存储，不写明文、不写“免密/任意密码”。
+- **跨域报错**：目标口径为 `CORS_ORIGIN` 白名单（禁止 `*`）；当前代码仍为 `cors({ origin: process.env.CORS_ORIGIN || '*' })`（未实现列表解析/未收窄，属安全待改进项），仅把单一来源字符串写入 `CORS_ORIGIN` 时该来源可用；部署到公网前请先完成收窄。
+- **数据库账号报 1142（UPDATE/DELETE command denied）**：这是 `audit_logs`/`export_snapshots`/`exports` 的预期行为（应用账号仅 `SELECT/INSERT`）；建号/授权按 §三 的脱敏命令执行 `database/grants/app_account_grants.sql`。
 - **MySQL 版本或严格模式不满足**：低于 8.0.16 时 CHECK 与生成列不生效 —— 按第一节升级到 8.0.16+，并确认 `sql_mode` 含 `STRICT_TRANS_TABLES`。
 - **测试库报 `Table 'users' already exists`**：`argument_annotator_v2_test` 与 qa 的 `tests/db` 共用，并发会互相 DROP/CREATE —— 串行执行，或给 `run_constraint_tests.py` 传 `TEST_DB_NAME=<另一个 _test 库>`。
 - **迁移前必做**：先 `database/migrations/00_preflight.sql`（`expect=ZERO` 项必须为 0）与 `VERIFY=1 bash database/migrations/00_backup.sh`；详见 `database/README.md` §7/§9 与 `database/migrations/99_rollback.md`。
+
+## 八、分期交付状态（2026-12-31，P3 收尾）
+
+| 分期 | 状态 | 本仓库已落盘范围（可核验） |
+| --- | --- | --- |
+| P1 数据模型与基础设施 | 已交付 | `database/schema_v2.sql`（27 表 + 唯一一份种子）、`migrations/`、`fixtures/`、`reports/reconciliation.md`；`server/kernel`、`server/domain`；单测 `tests/unit` 与库测 `tests/db` |
+| P2 四阶段状态机与服务层 | 已交付 | 六模块 `server/modules/*`（四阶段、任务 9 态/文书 11 态、15 个 DocEvent）；旧接口 410 P2 写批（`server/routes/legacy410.js`）；集成 `tests/integration`、契约 `tests/contract` |
+| P3 裁定硬校验/权限/快照/导出 | 已交付 | 权限（账号级 + 文书级 `TaskAccessPort`）、空关系显式豁免与 6 个图示检查项、快照与导出（`POST/GET /tasks/:taskId/exports`、`GET /tasks/:taskId/documents/:documentId/result`、`GET /exports/:exportId/download`）、保留路由与 `/health` 统一信封、旧裁定路由删除、`/exports` 静态目录下线；`database/grants/app_account_grants.sql`、`fixtures/c_tc_uc12_*`、`reports/p3_grants_fixtures.md`；qa 复核：`tests/e2e` 26 个 TC 文件全绿（42 项、0 skip） |
+| P4 教学支持与前端收尾 | **未交付** | `teaching_*` 独立物理表与 `database/teaching_schema.sql`、10% 差异度口径回写、教学端点 410/404、`frontend` Vite 构建（`npm --prefix frontend run build`）、`tests/frontend/*`、`tests/e2e/teaching/`、`tests/acceptance/` 手测证据、可选缓存第 28 表（`schema_v2_optional_cache.sql` 已在库，默认不建）；文档侧 T9/T11（教学口径、Q-07/D-11、用户手册/安装部署/证据索引）未做 |
+
+**P4 未交付 / 待改进（不得写成已实现）**：教学支持全部功能与端点；10% 差异度口径回写（纯函数 `server/domain/granularity` 已落盘，但文档口径按 P4 回写）；`CORS_ORIGIN` 白名单（当前 `CORS_ORIGIN || '*'`）；`frontend` 构建脚本与 `dist`；`tests/frontend`；可选缓存表默认启用；CI 远端首次运行（需配置 Secret `CI_MYSQL_ROOT_PASSWORD`）。
+
+> 各套件的通过/失败/跳过数（`test:unit` 146、`test:db` 41、`test:integration` 44、`test:contract` 51、`test:e2e` 42、`npm --prefix frontend test` 148 等）为 2026-12-31 P3 最终复核时的点数，只引自 qa-verify 的 `docs/specs/qa-verify.md`、`tests/GAPS.md` §4；需要最新数字时以 qa 报告为准，本文件不复述未执行的运行结果。

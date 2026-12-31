@@ -36,7 +36,11 @@
 | 标注/教学身份与数据隔离 | 安全约束 | 越权直访一律拒绝并审计 | BR-69/73/D-12 |
 | 同一任务同一文书不得兼任标注与裁定；教学无裁定角色 | 角色约束 | 服务端校验并拒绝 | D-12/BR-50 |
 | 裁判文书不出内网、不训练模型 | 隐私约束 | 网络策略与数据流向可审计 | 附录 C.3 |
-| 审计日志只增不改 | 审计约束 | 追加写；按角色只读查询 | BR-64/79 |
+| 审计日志只增不改 | 审计约束 | 追加写；`audit_logs` 应用账号仅 `SELECT/INSERT`（无 `UPDATE/DELETE`）；按角色只读查询 | BR-64/79 |
+| 口令与登录 | 安全约束 | 初始账号密码登录（bcrypt 校验）、首次登录改密；修改口令要求新口令 ≥8 位且不得与当前口令相同 | 2.5 / `docs/setup.md` |
+| 跨域白名单 | 安全约束 | `CORS_ORIGIN` 配置为允许来源列表，禁止 `*` | 3.1.4 |
+| 数据库最小权限账号 | 安全约束 | 应用账号仅授予业务表所需权限：`audit_logs`、`export_snapshots`、`exports` 仅 `SELECT, INSERT`；无 DDL/GRANT/FILE/SUPER 权限，无旧库权限 | I-DB-01 / 3.1.3 |
+| 受控下载 | 安全约束 | 下载仅经 `GET /exports/:exportId/download` 且要求账号级导出资格；旧 `/exports` 静态目录下线 | U-10 / RID-F5-08 |
 | 标准服务器 + HTTPS，本期不做高可用集群 | 部署约束 | 单机/双机部署说明 | 2.4 |
 
 ## 3.5　质量属性
@@ -49,7 +53,7 @@
 | 安全性 | 标注/教学跨域访问 | 100% 拒绝；不泄露数据 | 角色+数据归属校验 | D-12 |
 | 可靠性 | 提交/发布/导出重复请求 | 幂等；返回同一结果 | 网络重试 | RID-G-04 |
 | 可靠性 | 网络中断草稿 | 本地保留≥24h；恢复后幂等提交 | 学生作答 | UC-17 |
-| 可审计性 | 关键操作留痕 | 9 类事件全记录；字段完整；只增不改 | 见 3.6 | RID-G-02 |
+| 可审计性 | 关键操作留痕 | 9 类事件 + `ACCESS_DENIED`（共 10 个 `event_type`）全记录；`result` 取 4 值；字段完整；只增不改 | 见 3.6 | RID-G-02 |
 | 可维护性 | 新增命题/关系类型 | 只改指南版本与配置，不改代码 | 指南版本化 | UC-01 |
 | 可用性 | 课程使用期内系统可访问 | TBD | 无历史数据与运维指标 | TBD-07 |
 | 可移植性 | 更换客户端 | 仅需现代浏览器；无专用硬件 | Chrome/Edge | 2.4 |
@@ -60,13 +64,13 @@
 
 | RID | 需求描述 | 优先级 | 稳定性 | 来源 | 验收/测试 |
 |---|---|---|---|---|---|
-| RID-G-01 | 系统应该在服务端对每个请求校验身份、角色与数据归属；对 URL 直访、跨任务/跨班访问一律拒绝并记审计。 | 高 | 稳定 | 全局 / BR-10/73/78 | TC-G-01 |
-| RID-G-02 | 系统应该记录 9 类审计事件：指南导入/发布、人员与权限变更、任务终止、命题定版、命题裁定、关系裁定、专家回填、导出、已定版结果查阅；每条含操作人、时间、对象、前后值、结果。 | 高 | 稳定 | 全局 / BR-20/64/79 | TC-G-02 |
+| RID-G-01 | 系统应该在服务端对每个请求校验身份、角色与数据归属（账号级角色 + 文书级成员两层；`PermissionService` 7 个方法、经 `TaskAccessPort` 判定成员与独立性）；对 URL 直访、跨任务/跨班访问一律拒绝并记审计（401/403 → `ACCESS_DENIED` / `result:'DENIED'`）；`/admin/*` 非管理员与指南写接口统一 403 `FORBIDDEN_NOT_GUIDE_ADMIN`。 | 高 | 稳定 | 全局 / BR-10/73/78 | TC-G-01 |
+| RID-G-02 | 系统应该记录 **9 类事件 + `ACCESS_DENIED`（共 10 个 `event_type` 枚举值）**：`GUIDELINE`（指南导入/发布/停用/类型维护）、`MEMBER_PERMISSION`（成员调整与 `can_export` 授权/收回、注销、任务重置）、`TASK_TERMINATE`、`PROPOSITION_FINALIZE`（含重开/重锁）、`PROPOSITION_ADJUDICATION`、`RELATION_ADJUDICATION`、`EXPERT_BACKFILL`、`EXPORT`、`RESULT_VIEW`（已定版结果查阅与受控下载）、`ACCESS_DENIED`；每条含操作人、角色、时间、对象、前后值、结果与 `traceId`；`result ∈ {SUCCESS, FAILED, DENIED, REJECTED}`，映射为 401/403 → `ACCESS_DENIED` + `DENIED`、409 `CONFLICT_PENDING_ITEMS` → `REJECTED`、其余 409 → `DENIED`、422/500 → `FAILED`；成功事件与业务同事务写入，拒绝/失败/只读查阅走独立连接；标注类（命题/关系草稿与提交、布局保存）除 401/403 外不写业务审计；任务创建/E01/成员与文档配置/指南只读查询不写业务审计；`audit_logs` 只增不改，应用账号仅 `SELECT/INSERT`。 | 高 | 稳定 | 全局 / BR-20/64/79 | TC-G-02 |
 | RID-G-03 | 系统应该提供站内通知：任务分配、裁定待办、专家回填超时、练习发布、临近截止、评阅完成；失败重试，不阻塞主流程。 | 中 | 稳定 | 全局 / 2.4 | TC-G-03 |
-| RID-G-04 | 系统应该对提交、发布、导出、裁定等写操作使用乐观锁与幂等键；批量导入允许部分成功；失败回滚边界明确。 | 高 | 稳定 | 全局 / 多处异常流 | TC-G-04 |
+| RID-G-04 | 系统应该对提交、发布、导出、裁定等写操作使用乐观锁（`expectedVersion`/`baseVersion`/`layoutVersion`，失配 409 `CONFLICT_VERSION_STALE`）与幂等键（`Idempotency-Key` 必填、≤64 字符；同 key 同 `requestHash` 重放返回 200 `replayed:true`，异 hash 409 `CONFLICT_IDEMPOTENCY_KEY_REUSED`；失败整体回滚不写幂等记录）；批量导入允许部分成功；失败回滚边界明确。 | 高 | 稳定 | 全局 / 多处异常流 | TC-G-04 |
 | RID-G-05 | 系统应该在指南版本升级、教学新增班级/成绩需求、导出范围扩大、甲方新增需求时触发变更流程：更新用例与 RID、重跑一致性检查、记录决策人。 | 中 | 稳定 | 原需求文档 8.4 | TC-G-05 |
 | RID-G-06 | 系统应该按策略保留审计日志与导出记录；保留期、备份频率与恢复目标 TBD。 | 中 | TBD | 附录 C.3 / 运维 | TC-G-06 |
-| RID-G-07 | 系统应该写系统运行日志（登录、接口错误、任务异常），不提供审计后台界面；日志按级别与 traceId 可检索。 | 低 | 稳定 | 附录 C.3 | TC-G-07 |
+| RID-G-07 | 系统应该写系统运行日志（登录、接口错误、任务异常），不提供审计后台界面；日志按级别与 `traceId`（32 位小写 hex，响应头 `X-Trace-Id`）可检索。 | 低 | 稳定 | 附录 C.3 | TC-G-07 |
 | RID-G-08 | 系统应该支持标准服务器部署：HTTPS、MySQL、文件存储；提供安装部署说明与回滚步骤。 | 中 | 稳定 | 2.4 | TC-G-08 |
 
 ---
@@ -83,7 +87,7 @@
 4. 模块列使用 6 个业务包名，取值限定 `{guide, task, annotation, adjudication, export, teaching}`；代码目录落地后以实际目录名为准。A.3 的模块列由 RID 所属特性映射得到（F1→`guide`、F2→`task`、F3→`annotation`、F4→`adjudication`、F5→`export`、F6→`teaching`；`RID-G` 全局需求标“横切”，不属于 6 个业务包）。一条需求跨多个业务包时只列主包（与用例 06 附录 A 的多包写法 `guide / annotation` 等价，SRS 侧按特性取主包）。
 5. 答辩抽查按“RID → UC/R → 模块 → 代码 → TC”链走通；断链即视为覆盖缺口。
 6. TC 编号两套口径并存：本节 RID 表的“验收/测试”列为 **RID 级验收** `TC-UC{编号}-{两位序号}`（子用例 `TC-UC03.1-01`）；设计表 7-1 为“一 TC = 一场景”的细化（如 `TC-UC12-04a/04b/04c`）。A.3 只汇总 RID 级编号，不新造编号；同名编号以设计表 7-1 场景为准。
-7. 测试尚未落地时，RID 表仍填已定义的 TC 编号，但**不代表已通过**：`tests/integration/`、`tests/e2e/` 未交付的缺口与关闭进度见 `tests/GAPS.md` GAP-009（qa-verify 维护）。
+7. 测试尚未落地时，RID 表仍填已定义的 TC 编号，但**不代表已通过**；缺口与关闭进度见 `tests/GAPS.md`（qa-verify 维护）。**P3 收尾（2026-12-31）**：`tests/e2e/` 的 26 条 P3 TC（`TC-UC12-01`～`17`、`TC-UC11-10`、`TC-UC14-12/13`）全部落地并实跑通过（`test:e2e` 42 pass / 0 skip、`test:integration` 44 pass、`test:contract` 51 pass），GAP-009/014/015/024/025 已 CLOSED；教学 F6 的 `TC-UC16/17/18-xx` 与手测属 P4（未落地，`tests/GAPS.md` §4.4）；RID 级 TC 的实际落地范围与执行证据以 qa-verify 报告与 `tests/GAPS.md` 为准。
 
 ### A.2　特性级追溯矩阵
 
@@ -128,7 +132,7 @@
 | 指南版本发布后锁定 | RID-F1-04 / UC-01 / BR-02 | `guide` | `publishVersion()` / `TC-UC01-04` |
 | 专家裁决不自动流转 | RID-F4-10 / UC-13 / BR-60 | `adjudication` | `submitExpertDecision()` / `TC-UC13-01` |
 
-> 上表方法名为示例性写法（早期命名）；正式实现以设计注册表的方法名为准（如命题重叠校验落在 `OverlapPolicy`/`PropositionSet.checkCandidate`、快照冻结落在 `SnapshotService.freeze`、指南发布落在 `GuideService.publish`），验收与答辩时按注册名核对。
+> 上表方法名为示例性写法（早期命名）；正式实现以设计注册表的方法名为准（如命题重叠校验落在 `OverlapPolicy`/`PropositionSet.checkCandidate`、快照冻结落在 `SnapshotService.freeze`、指南发布落在 `GuideService.publish`、关系判重键与类型校验落在 `RelationValidator.computeKey`/`validateType`、导出资格判定落在 `PermissionService.assertCanExport`），验收与答辩时按注册名核对。
 
 ## 附录 B　术语表与数据字典
 
@@ -147,7 +151,8 @@
 
 | 实体 | 主键 | 关键属性 | 说明/来源 |
 |---|---|---|---|
-| 用户 | 用户ID | 账号、姓名、邮箱、状态、注册时间 | 标注系统与教学支持共用账号主体 |
+| 用户 | 用户ID | 账号、姓名、邮箱、状态、注册时间、角色集（`admin`/`creator`/`annotator`/`adjudicator`）、导出资格 `can_export`（0/1） | 标注系统与教学支持共用账号主体；`can_export=1` 或角色含 `creator` 即具备导出与下载资格 |
+| 审计日志 | 审计ID | 事件类型（`event_type`，10 值）、动作、操作人与角色、任务/文书、对象、前后值、结果（4 值）、`traceId`、IP、时间 | 只增不改；应用账号仅 `SELECT/INSERT`（见 3.6 RID-G-02） |
 | 角色 | 角色ID | 角色代码、名称 | 生产四角色 + 教学教师/学生 |
 | 班级 | 班级ID | 班级名称、学期、外部班级ID | 外部教学平台提供，本系统只读引用；邀请码/创建教师ID 为外部字段，不入本系统 |
 | 裁判文书 | 文书ID | 案号、法院、层级、审级、案由、全文、裁判理由文本、字符长度 | 文件导入 |
@@ -175,14 +180,14 @@
 | Q-02 | 自动比对 vs 人工比对 | 采用人工并排比对，系统不判定差异 | 需增加自动比对模块 |
 | Q-03 | 撤销/重做 vs 删除—重建 | 采用删除—重建，操作留痕 | 需补撤销栈与回滚 |
 | Q-04 | 流程不可逆 vs 导出可再导入 | 不可逆优先；再导入另立新任务 | 需改任务状态机 |
-| Q-05 | 角色权限表未列导出 | 暂归任务创建者，管理员可授予协助者 | 改权限矩阵与 UC-14 |
+| Q-05 | 角色权限表未列导出 | **已裁决**（U-10）：导出与下载为账号级资格，仅 `users.can_export=1` 或 `users.roles` 含 `creator`；管理员经 `PUT /admin/users/:id/can-export` 授予/收回并记 `MEMBER_PERMISSION` 审计；任务成员只读下载不开放；无资格 403 `FORBIDDEN_CANNOT_EXPORT`；成功下载记 `RESULT_VIEW` 审计；旧 `/exports` 静态目录下线 | 若归裁定人员或研究者，需改权限矩阵、UC-14 与 `assertCanExport` 口径 |
 | Q-06 | 练习可改原文 vs 不得改写原句 | 练习在临时副本放开，生产不允许 | 字符索引、导出、裁定比对需重做 |
 
 ### C.2　团队默认口径（15 条）
 
 | 编号 | 口径 | 涉及 |
 |---|---|---|
-| D-01 | 导出权限归任务创建者，管理员可授予/收回 | F5 |
+| D-01 | 导出与下载资格为账号级：仅 `users.can_export=1` 或 `users.roles` 含 `creator`（设计“任务创建者”按角色 `creator` 解释，不按 `tasks.created_by`）；管理员经 `PUT /admin/users/:id/can-export` 授予/收回并记审计；任务成员只读下载不开放 | F5 |
 | D-02 | 裁定理由按动作驱动必填（≥10 字） | F4 |
 | D-03 | 关系唯一性按版本内判重，J/M 人工二选一 | F3/F4 |
 | D-04 | 单版本也走裁定，单列展示 | F4 |
