@@ -25,13 +25,15 @@
 | `migrations/01_users.sql` … `10_legacy_tables.sql` | 分段迁移（各自可重入、段尾 `SIGNAL` 校验） |
 | `migrations/run_all.sql` | 迁移总入口（按序 `SOURCE` 01–10） |
 | `migrations/verify_migration.sql` | 对账（46 项 `item/old_cnt/new_cnt/diff/status`，应全 `OK`） |
+| `migrations/checks_p2.sql` | **P2 状态投影对账**（只读；`code/item/violations/status`；A 投影 A01–A05、B 活动指针/快照 B01–B14、C DocEvent 派生守卫 C01–C08、D 归档 D01–D02、E 提示 E01、S 汇总 S01–S04） |
+| `migrations/checks_p2_selftest.sql` | **P2 合成状态流自检**（事务内模拟 E01–E15 合法迁移序列 + 4 个负例，每步 `SOURCE checks_p2.sql`，结束 `ROLLBACK` 不落数据；仅 `_test` 库） |
 | `migrations/99_rollback.md` | 备份/回滚/演练说明 |
 | `migrations/sample_old_data.sql` | **仅本地演练**：旧库合成样例数据（不进生产；用于迁移/对账实跑） |
 | `reports/reconciliation.md` | P1 迁移对账与幂等演练报告（实跑结论） |
 | `reports/preflight_*.txt`、`reports/verify_*.txt`、`backup/` | 运行产物，**不进 git**（见 `database/.gitignore`） |
 
-> P2/P3/P4 交付（`migrations/checks_p2.sql`、`grants/app_account_grants.sql`、`fixtures/c_tc_uc12_*.sql`、
-> `teaching_schema.sql`）不在 P1 范围，尚未落盘。
+> P3/P4 交付（`grants/app_account_grants.sql`、`fixtures/c_tc_uc12_*.sql`、`teaching_schema.sql`）不在 P1 范围，
+> 尚未落盘；P2 的 `migrations/checks_p2.sql` 与自检脚本已落盘（见 §10）。
 
 ## 2 环境变量
 
@@ -72,6 +74,12 @@ VERIFY=1 bash database/migrations/00_backup.sh
 # 3.7 迁移与对账（旧库只读）
 mysql ... --default-character-set=utf8mb4 argument_annotator_v2 < database/migrations/run_all.sql
 mysql ... --default-character-set=utf8mb4 argument_annotator_v2 < database/migrations/verify_migration.sql
+# 3.8 P2 状态投影对账（只读；目标库验收 / 夹具库复核）
+mysql ... -t --default-character-set=utf8mb4 argument_annotator_v2 < database/migrations/checks_p2.sql
+mysql ... -t --default-character-set=utf8mb4 argument_annotator_v2_test < database/migrations/checks_p2.sql
+# 3.9 P2 合成状态流自检（需测试库已加载 schema_v2 + 00_seed_base；事务内执行并 ROLLBACK）
+mysql ... -t --default-character-set=utf8mb4 argument_annotator_v2_test < database/migrations/checks_p2_selftest.sql \
+  > database/reports/checks_p2_selftest_latest.log
 ```
 
 `...` = `-h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -p"$MYSQL_PASSWORD"`。
@@ -209,3 +217,44 @@ SELECT id, rel_code, dedup_key, status, status_reason FROM relations WHERE statu
 6. **R-1 同人兼任冲突**：`03_members.sql` 在冲突 >0 时 `SIGNAL` 硬中断（不静默丢行），处置待 team-lead 裁决。
 7. **MySQL 8.0.16–8.4.x 兼容性**：DDL 只用 8.0.16 起支持的特性；本次仅在 26.7.0 实跑，
    8.0.16/8.4.9 未单独实跑（`sql_mode`、`CHECK`、生成列、复合外键均为向下兼容特性）。
+
+## 10 P2 状态投影对账与合成状态流自检（T11）
+
+`migrations/checks_p2.sql`（只读纯 SELECT；不建视图/触发器/存储过程，不引用 `*_legacy` 实体表）：
+
+- 输出列 `code / item / violations / status`；`status`：`OK`（0）｜`VIOLATION`（必为 0 的验收项 >0）｜`NOTE`（提示项）。
+- 分区：
+  - **A 状态投影**（`doc_state` 11 态 → `tasks.status` 9 态，表 5-1「按阶段序取未终止文书中最落后阶段」）：
+    `A01` 投影不一致（非 DRAFT 任务，含全 ADJUDICATED/EXPORTED/TERMINATED）、`A02` DRAFT 任务存在非 PENDING_ANNOTATION 文书、
+    `A03` 无文书任务状态非法、`A04` 混合 TERMINATED 与非 TERMINATED 文书、`A05` 任务 TERMINATED 但文书未全终止。
+  - **B 活动指针 / 快照 / 结构**（`ADJUDICATED`/`EXPORTED` 必有活动关系集与快照）：`B01` 缺 active 指针、`B02`/`B03` 指针未指向本文书 FORM 集、
+    `B04` 活动关系集不基于活动命题集、`B05` 缺快照、`B06` 快照与活动指针不对齐、`B07`/`B08` 每文书 FORM ≤1 复验、
+    `B09`/`B10` 悬空 active 指针（G9 无 FK）、`B11` 指向 SUPERSEDED 集、`B12` 跨文书指针、
+    `B13` 修订 `from/to` 集一致性、`B14` `relation_endpoints.proposition_id` 端点域越界。
+  - **C 15 DocEvent 派生守卫**：`C01` ≥ RELATION_ANNOTATING 缺活动命题集（E07）、`C02` 命题裁定待办态最新命题版非 FROZEN（E03/E06）、
+    `C03` 关系裁定待办态最新关系版非 SUBMITTED（E10）、`C04` PENDING_ANNOTATION 成员守卫（E01）、
+    `C05` ADJUDICATED/EXPORTED 的 RELATION `SUBMITTED` 裁定行与指针一致（E12）、`C06` `*_ADJUDICATING` 必有 DRAFT 裁定行（E04/E11）、
+    `C07` `PROP_ADJ_SUSPENDED` 必有 SUSPENDED 裁定行（E05）、`C08` `PENDING_RELATION_ADJUDICATION` 不得已有 RELATION 裁定行（E11 前）。
+  - **D 归档保留**：`D01` 旧库 `argument_annotator` 12 张表仍在（`information_schema` 探测，缺表数应 0）；
+    `D02` 当前库 5 张 `*_legacy` 归档表存在（仅目标库验收；夹具测试库未迁移 = 5 记 `NOTE`）。
+  - **E 提示**：`E01` DRAFT 任务存在 `task_documents` 行（表 5-1 注「DRAFT…无 task_documents 行」与 backend P2 `POST /tasks` `documentIds` 口径差异，待 lead/backend 确认）。
+  - **S 汇总**：`S01`=A+B 合计、`S02`=C 合计、`S03`=D01、`S04`=D02。
+- 预期结果（本机 MySQL 26.7.0 实跑）：
+  - 目标库 `argument_annotator_v2`（P1 迁移后样例）：**34 行全 `OK`**（A/B/C=0、D01=0、D02=0）。
+  - 测试库 + `00_seed_base` + `a` / `a_prime` / `b`：A/B/C 与 `S01`/`S02` 全 0；仅 `D02`/`S04`=5（`NOTE`）。
+  - 测试库 + `00_seed_base` + `c_base`（故意「无 FORM 集」脏数据）：A/B=0；`C01=1`、`C03=2`、`C06=1`（`S02=4`，按设计非 0）＋`D02`/`S04`=5（`NOTE`）。
+  - 空测试库（schema+seed only）：全部 0，`D02`/`S04`=5（`NOTE`）。
+
+`migrations/checks_p2_selftest.sql`（合成状态流自检；仅 `_test` 库，`START TRANSACTION … ROLLBACK`，不落数据）：
+
+- 前置：测试库已加载 `schema_v2.sql`（含种子）+ `00_seed_base.sql`；合成行 id 段 `99xxxx`，与 `fixtures/` 夹具互不冲突。
+- 步骤（27 步，每步 `SOURCE database/migrations/checks_p2.sql`，按输出逐项核对）：
+  `S00` 初始 DRAFT（含配置行）→ `S01` E01 → `S02` E02(doc1) → `S03` E02(doc2) → `S04` E03(doc1) → `S05` E04(doc1) →
+  `S06` E05(doc1) → `S07` E06(doc1) → `S08` E04(doc1 再次) → `S09` E07(doc1) → `S10` E10(doc1) → `S11` E11(doc1) → `S12` E12(doc1) →
+  `S13` E03(doc2) → `S14` E04(doc2) → `S15` E07(doc2) → `S16` E10(doc2) → `S17` E11(doc2) → `S18` E12(doc2) →
+  `S19` E13(doc1) → `S20` E13(doc2) → `S21` E01+E14（终止路径）→ 负例 `N1`（B 类，B03/B06/B10/C05=1、S01=3、S02=1）、
+  `N2`（A01=1）、`N3`（A04=1）、`N4`（A01=1、C06=1）→ `FINAL` 还原后归零。
+- 合法步骤预期：`A*/B*/C*` 与 `S01`/`S02` 全 0；`D02`/`S04`=5（`NOTE`）；`E01` 随 DRAFT 配置行变化（`S00`=2、`S01`–`S20`=1、`S21` 起 0）。
+- 实跑结论：**27/27 步符合预期**（`S00`–`S21` 与 `FINAL` 零违例，`N1`–`N4` 按预期报出违例），`ROLLBACK` 后测试库仍为 schema+seed+`00_seed_base`。
+- **待联合验证**（不在本脚本可独立覆盖范围）：15 DocEvent 的真实守卫与非法迁移 409、`WorkflowPort.apply` 同事务投影写入、
+  旧 `audit_logs` 读写改造、`DB_NAME=argument_annotator_v2` 切库窗口——须在 backend P2 路由切换同批与 team-lead 联合验收（db 不改 `server/`）。
