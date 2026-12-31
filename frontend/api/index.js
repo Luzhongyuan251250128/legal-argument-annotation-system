@@ -10,6 +10,11 @@
  * P3 已删除（读/导出批 410）：`getAnnotations`、`getFinalAnnotations`、`exportPrepare`。
  * 新增（P3）：`createTaskExport`、`listTaskExports`、`downloadExport`、`getFinalResult`、
  * `createGuide`、`publishGuide`、`upsertElementType`、`disableGuide`、`adminSetCanExport`。
+ * P4（T18）教学：删除旧 `GET/POST /teaching/practice` 方法（`listPractice`/`publishPractice` 旧签名），
+ * 按 `backend-modules` §2.2(g)/§10 冻结契约接入 **14 端点**（`listClasses`/`listPractices`/`createPractice`/
+ * `getPractice`/`createAnswerVersion`/`publishPractice`/`unpublishPractice`/`archivePractice`/`submitPractice`/
+ * `listSubmissions`/`reviewSubmission`/`getPracticeStats`/`exportPracticeStats`/`createTargetedPractice`）。
+ * 方法集合 **72 个**（68 − 旧教学 10 + 冻结教学 14）。
  *
  * 删除旧方法时同步更新 `frontend/tests/api.test.mjs` 的期望集合。
  */
@@ -44,7 +49,7 @@ export const api = {
   ...documentsApi,
   // 导出与结果只读查阅（P3 T15/T16）
   ...exportsApi,
-  // 教学（P4 T18 替换）
+  // 教学（P4 T18：teaching/practices 最小集）
   ...teachingApi
 };
 

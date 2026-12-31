@@ -17,6 +17,7 @@ import {
 import { EXPORT_FORMATS } from '../api/mock/export.js';
 import { buildBlockingItems, buildGranularityHint } from '../api/mock/adjudication.js';
 import { MOCK_SOURCE_SAMPLE } from '../api/mock/proposition.js';
+import { resetTeachingMockState } from '../api/mock/teaching.js';
 import { utf16Length, sliceByRange } from '../domain/charIndex.js';
 
 /* ------------------------------------------------------------------ 测试替身 */
@@ -122,7 +123,20 @@ test('范围：覆盖命题定版、命题裁定、关系裁定、任务级导�
     ['GET', '/tasks/1/exports'],
     ['GET', '/exports/7001/download'],
     ['GET', '/tasks/1/documents/2/result'],
-    ['GET', '/teaching/practices']
+    ['GET', '/teaching/classes'],
+    ['GET', '/teaching/practices'],
+    ['POST', '/teaching/practices'],
+    ['POST', '/teaching/practices/3001/answer-versions'],
+    ['POST', '/teaching/practices/3001/publish'],
+    ['POST', '/teaching/practices/3001/unpublish'],
+    ['POST', '/teaching/practices/3001/archive'],
+    ['GET', '/teaching/practices/3001'],
+    ['POST', '/teaching/practices/3001/submissions'],
+    ['GET', '/teaching/practices/3001/submissions'],
+    ['POST', '/teaching/submissions/4001/reviews'],
+    ['GET', '/teaching/practices/3001/stats'],
+    ['GET', '/teaching/practices/3001/stats/export'],
+    ['POST', '/teaching/practices/3001/targeted-practices']
   ];
   covered.forEach(([method, url]) => {
     const hit = resolveMockRequest({ method, url, data: {}, headers: {} });
@@ -598,69 +612,350 @@ test('结果只读查阅：FinalResultDTO 冻结字段（原文/命题集/关系
   assert.equal(/"positions"\s*:/.test(JSON.stringify(dto)), false);
 });
 
-/* ------------------------------------------------------------------ 教学（P4 待冻结占位） */
+/* -------------------------------------------------- 教学（P4 T18；冻结 14 端点，§2.2(g)/§10） */
 
-test('教学：练习列表/创建/发布/作答/复评/统计与导出（占位字段，P4 冻结后更新）', () => {
+test('教学：班级/练习列表/新建/标准答案版本/发布/下架/归档/详情（教师端，UC-16）', () => {
+  resetTeachingMockState();
+
+  const classes = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/classes' }), 'classes');
+  assert.ok(Array.isArray(classes.items) && classes.items.length > 0);
+  assert.equal(classes.total, classes.items.length);
+  ['classId', 'externalClassId', 'className', 'term', 'memberRole'].forEach(key => {
+    assert.equal(key in classes.items[0], true, `班级项应含 ${key}`);
+  });
+
   const list = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices' }), 'practices');
   assert.ok(Array.isArray(list.items) && list.items.length > 0);
-  list.items.forEach(item => assert.ok('practiceId' in item || 'id' in item));
+  list.items.forEach(item => {
+    assert.equal(typeof item.practiceId, 'number');
+    assert.equal(typeof item.title, 'string');
+    assert.equal(item.standardAnswers, undefined, '列表项不返回题目/标准答案（详情才返回）');
+    assert.equal(typeof item.entryEnabled, 'boolean');
+  });
 
-  const missingTitle = resolveMockRequest({ method: 'POST', url: '/teaching/practices', data: {} });
-  assertEnvelopeFailure(missingTitle, 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  const seed = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001' }), 'seed detail');
+  const copyText = seed.items[0].copyText;
+  assert.equal(typeof copyText, 'string');
+  assert.ok(seed.standardAnswers.length > 0, '详情返回标准答案版本（standardAnswers[]）');
+  seed.standardAnswers[0].propositions.forEach(p => {
+    assert.equal(copyText.slice(p.start, p.end), p.text, `${p.propCode} 切片回环（UTF-16 [start,end)）`);
+    assert.equal(typeof p.primaryTypeId, 'number', '命题类型为数值 id（冻结契约）');
+  });
+
+  // 必填：title / classId / items[].sourceText
+  const missingTitle = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices',
+    data: { classId: 101, items: [{ sourceText: copyText }] }
+  }), 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assert.equal(missingTitle.issues[0].field, 'title');
+  const missingItems = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices',
+    data: { classId: 101, title: '无题目练习' }
+  }), 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assert.equal(missingItems.issues[0].field, 'items');
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices',
+    data: { classId: 101, title: '过期练习', items: [{ sourceText: copyText }], deadlineAt: '2000-01-01T00:00:00.000Z' }
+  }), 422, 'VALIDATION_OUT_OF_RANGE');
 
   const created = assertEnvelopeSuccess(resolveMockRequest({
-    method: 'POST',
-    url: '/teaching/practices',
-    data: { title: '练习一' }
+    method: 'POST', url: '/teaching/practices',
+    data: {
+      classId: 101,
+      title: '练习一',
+      items: [{ sourceText: copyText }],
+      maxAttempts: 2,
+      deadlineAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
+    }
   }), 'create practice');
   assert.equal(created.title, '练习一');
   assert.equal(created.status, 'DRAFT');
+  assert.equal(created.standardSource, 'TEACHER_NEW', '草稿创建后 standardSource 由服务端置 TEACHER_NEW');
+  assert.equal(created.items.length, 1);
+  assert.equal(created.items[0].copyText, copyText);
+  assert.equal(created.standardAnswers.length, 0, '新建草稿尚未确认标准答案版本');
+  const createdItemId = created.items[0].id;
 
+  // 未确认标准答案版本直接发布 → 409 CONFLICT_DRAFT_NOT_FOUND（ANSWER_VERSION_NOT_CONFIRMED）
+  const noKey = resolveMockRequest({ method: 'POST', url: `/teaching/practices/${created.practiceId}/publish`, data: {}, headers: {} });
+  assertEnvelopeFailure(noKey, 422, 'VALIDATION_IDEMPOTENCY_KEY_REQUIRED');
+  const noAnswer = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/publish`,
+    data: {},
+    headers: { 'Idempotency-Key': 'k-pub-1' }
+  }), 409, 'CONFLICT_DRAFT_NOT_FOUND');
+  assert.equal(noAnswer.reason, 'ANSWER_VERSION_NOT_CONFIRMED');
+
+  // 确认标准答案版本（TEACHER_NEW；propositions 带 primaryTypeId；空关系须声明并给理由）
+  const badAnswer = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/answer-versions`,
+    data: { source: 'TEACHER_NEW', items: [{ itemId: createdItemId, propositions: [{ propCode: 'p1', start: 0, end: 5 }] }] }
+  }), 422, 'VALIDATION_TYPE_MISSING');
+  assert.equal(badAnswer.issues[0].field, 'propositions[0].primaryTypeId');
+
+  const answerVersion = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/answer-versions`,
+    data: {
+      source: 'TEACHER_NEW',
+      items: [{
+        itemId: createdItemId,
+        propositions: [{ propCode: 'p1', start: 0, end: 5, primaryTypeId: 1 }],
+        relations: [],
+        declareNoRelation: true,
+        noRelationReason: '本题裁判理由中不存在可标注的论证关系'
+      }]
+    }
+  }), 'answer version');
+  assert.equal(answerVersion.practiceId, created.practiceId);
+  assert.equal(answerVersion.source, 'TEACHER_NEW');
+  assert.equal(answerVersion.versionNo, 1);
+  assert.equal(answerVersion.sourceRef, null, 'TEACHER_NEW 无复用来源引用');
+  assert.equal(answerVersion.items[0].itemId, createdItemId);
+  assert.equal(answerVersion.items[0].propositionCount, 1);
+  assert.equal(answerVersion.items[0].relationCount, 0);
+
+  // 复用已裁定结果：必须给 uniqueRelationSetId；多题练习不允许
+  const missingUrs = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/answer-versions`,
+    data: { source: 'REUSED_RESULT' }
+  }), 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assert.equal(missingUrs.issues[0].field, 'uniqueRelationSetId');
+
+  // 确认后再发布 → 200；同 key 重放 → replayed:true
   const published = assertEnvelopeSuccess(resolveMockRequest({
     method: 'POST',
-    url: '/teaching/practices/3001/publish',
-    data: {}
+    url: `/teaching/practices/${created.practiceId}/publish`,
+    data: {},
+    headers: { 'Idempotency-Key': 'k-pub-1' }
   }), 'publish');
   assert.equal(published.status, 'PUBLISHED');
-
-  const detail = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001' }), 'practice detail');
-  assert.equal(detail.practiceId, 3001);
-
-  const submissions = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001/submissions' }), 'submissions');
-  assert.ok(Array.isArray(submissions.items));
-
-  const submitted = assertEnvelopeSuccess(resolveMockRequest({
+  assert.equal(published.replayed, false);
+  const replayed = assertEnvelopeSuccess(resolveMockRequest({
     method: 'POST',
-    url: '/teaching/practices/3001/submissions',
-    data: { answers: [] }
+    url: `/teaching/practices/${created.practiceId}/publish`,
+    data: {},
+    headers: { 'Idempotency-Key': 'k-pub-1' }
+  }), 'publish replay');
+  assert.equal(replayed.replayed, true);
+  const alreadyPublished = resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/publish`,
+    data: {},
+    headers: { 'Idempotency-Key': 'k-pub-2' }
+  });
+  const alreadyData = assertEnvelopeFailure(alreadyPublished, 409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED');
+  assert.equal(alreadyData.reason, 'ALREADY_PUBLISHED');
+
+  // 已发布练习不可再生成标准答案版本（先下架）
+  const frozen = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST',
+    url: `/teaching/practices/${created.practiceId}/answer-versions`,
+    data: { source: 'TEACHER_NEW' }
+  }), 409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED');
+  assert.equal(frozen.reason, 'PRACTICE_PUBLISHED_FROZEN');
+
+  // 下架 / 归档
+  const unpublished = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/unpublish', data: {}
+  }), 'unpublish');
+  assert.equal(unpublished.status, 'UNPUBLISHED');
+  assert.equal(unpublished.entryEnabled, false);
+  assertEnvelopeFailure(resolveMockRequest({ method: 'POST', url: '/teaching/practices/3001/unpublish', data: {} }),
+    409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED');
+  const archived = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3002/archive', data: {}
+  }), 'archive');
+  assert.equal(archived.status, 'ARCHIVED');
+  const archivedFrozen = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3002/answer-versions', data: { source: 'TEACHER_NEW' }
+  }), 409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED');
+  assert.equal(archivedFrozen.reason, 'PRACTICE_ARCHIVED');
+  // 已发布练习须先下架才能归档（MUST_UNPUBLISH_FIRST）
+  const mustUnpublish = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: `/teaching/practices/${created.practiceId}/archive`, data: {}
+  }), 409, 'CONFLICT_STATE_TRANSITION_NOT_ALLOWED');
+  assert.equal(mustUnpublish.reason, 'MUST_UNPUBLISH_FIRST');
+
+  const missing = resolveMockRequest({ method: 'GET', url: '/teaching/practices/9999' });
+  assertEnvelopeFailure(missing, 404, 'NOT_FOUND_TASK');
+});
+
+test('教学：作答提交（一次一道题/内容哈希幂等）、机器差异只列不判、教师复评双轨（UC-17/UC-18）', () => {
+  resetTeachingMockState();
+  const detail = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001' }), 'detail');
+  const standard = detail.standardAnswers[0];
+  const itemId = detail.items[0].id;
+  const copyText = detail.items[0].copyText;
+  const p1 = standard.propositions[0];
+  const p2 = standard.propositions[1];
+
+  // 空答案 422；空关系未声明 422；空关系理由过短 422
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions',
+    data: { itemId, propositions: [], relations: [], declareNoRelation: false }
+  }), 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions',
+    data: { itemId, propositions: [{ propCode: 'p1', start: p1.start, end: p1.end, primaryTypeId: 1 }], relations: [] }
+  }), 422, 'VALIDATION_EMPTY_RELATION_NOT_DECLARED');
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions',
+    data: { itemId, propositions: [{ propCode: 'p1', start: p1.start, end: p1.end, primaryTypeId: 1 }], relations: [], declareNoRelation: true, noRelationReason: '太短' }
+  }), 422, 'VALIDATION_REASON_TOO_SHORT');
+  // 命题文本须与临时副本切片一致（原句校验 BR-75）
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions',
+    data: { itemId, propositions: [{ propCode: 'p1', start: p1.start, end: p1.end, text: '改写后的命题', primaryTypeId: 1 }], relations: [], declareNoRelation: true, noRelationReason: '理由理由理由理由理由' }
+  }), 422, 'VALIDATION_NOT_VERBATIM');
+  // 命题类型缺失 422
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions',
+    data: { itemId, propositions: [{ propCode: 'p1', start: p1.start, end: p1.end }], relations: [], declareNoRelation: true, noRelationReason: '理由理由理由理由理由' }
+  }), 422, 'VALIDATION_TYPE_MISSING');
+
+  // 提交一份有差异的作答：命题类型不同 + 少标关系 → 机器只列差异，无对错/得分字段
+  const answerPayload = {
+    itemId,
+    propositions: [
+      { propCode: 'p1', start: p1.start, end: p1.end, primaryTypeId: 2 },
+      { propCode: 'p2', start: p2.start, end: p2.end, primaryTypeId: 1 }
+    ],
+    relations: [],
+    declareNoRelation: true,
+    noRelationReason: '本次作答认为不存在可标注的论证关系'
+  };
+  const submitted = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions', data: answerPayload
   }), 'submit practice');
   assert.equal(submitted.practiceId, 3001);
+  assert.equal(submitted.itemId, itemId);
+  assert.equal(submitted.status, 'SUBMITTED');
+  assert.equal(typeof submitted.id, 'number', 'id = comparisonId（submissionId）');
+  assert.equal(submitted.id, submitted.comparisonId);
+  assert.equal(submitted.reviewStatus, 'PENDING');
+  assert.equal(submitted.replayed, false);
+  assert.ok(submitted.machineDiff && Array.isArray(submitted.machineDiff.items));
+  assert.equal(submitted.machineDiff.blocking, false, '差异只提示不阻断');
+  assert.equal(submitted.machineDiff.judged, false, '机器不判定对错');
+  const diffTypes = submitted.machineDiff.items.map(it => `${it.objectKind}:${it.diffType}`);
+  assert.ok(diffTypes.includes('PROPOSITION:PROPOSITION_LABEL'), '应列出命题要素类型差异');
+  assert.ok(diffTypes.includes('RELATION:MISSING'), '应列出缺少关系');
+  submitted.machineDiff.items.forEach(it => {
+    assert.equal(typeof it.id, 'number', '差异条目带 id（复评条目键来源）');
+    assert.equal('correct' in it, false, '差异条目不得含 correct');
+    assert.equal('isCorrect' in it, false, '差异条目不得含 isCorrect');
+    assert.equal('score' in it, false, '差异条目不得含 score');
+  });
+  assert.ok(submitted.granularity && submitted.granularity.blocking === false, '差异度只提示不阻断');
+  assert.equal(submitted.latestReview, null, '提交时尚未有教师复评');
+
+  // 同内容重提 → replayed:true（按内容哈希幂等，不新增结果集）
+  const replayed = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/submissions', data: answerPayload
+  }), 'submit replay');
+  assert.equal(replayed.replayed, true);
+  assert.equal(replayed.id, submitted.id);
+
+  // 教师复评：载荷冻结 {verdict, score?, comment?, itemVerdicts}；旧 conclusion/items 不再接受
+  const badVerdict = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/submissions/4001/reviews', data: { conclusion: 'PARTIAL' }
+  }), 422, 'VALIDATION_ACTION_NOT_ALLOWED');
+  assert.equal(badVerdict.issues[0].field, 'verdict');
+  const badItemVerdict = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/submissions/4001/reviews',
+    data: { verdict: 'PARTIAL', itemVerdicts: [{ itemKey: 'PROPOSITION:p1', verdict: 'ACCEPT' }] }
+  }), 422, 'VALIDATION_ACTION_NOT_ALLOWED');
+  assert.equal(badItemVerdict.issues[0].field, 'itemVerdicts[0].verdict');
 
   const review = assertEnvelopeSuccess(resolveMockRequest({
-    method: 'POST',
-    url: '/teaching/submissions/4001/reviews',
-    data: { conclusion: '教师复评结论', comment: '说明' }
+    method: 'POST', url: '/teaching/submissions/4001/reviews',
+    data: {
+      verdict: 'PARTIAL',
+      score: 80,
+      comment: '差异部分成立',
+      itemVerdicts: [{ itemKey: 'PROPOSITION:p1', verdict: 'INCORRECT', knowledgePoint: 'GF' }]
+    }
   }), 'review');
   assert.equal(review.submissionId, 4001);
-  assert.equal(review.conclusion, '教师复评结论');
+  assert.equal(review.grade, 'PARTIAL', 'grade 即人工结论');
+  assert.equal(review.score, 80);
+  assert.equal(review.reviewStatus, 'REVIEWED');
+  assert.equal(review.adjustments.itemVerdicts[0].itemKey, 'PROPOSITION:p1');
+  assert.equal(review.adjustments.blocking, false);
+  assert.ok(review.machineConclusion && review.machineConclusion.judged === false, '机器结论只列不判');
 
+  const list = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001/submissions' }), 'submissions');
+  const reviewed = list.items.find(it => it.id === 4001);
+  assert.equal(reviewed.reviewStatus, 'REVIEWED');
+  assert.equal(reviewed.latestReview.grade, 'PARTIAL');
+  assert.ok(Array.isArray(reviewed.machineDiff.items) && reviewed.machineDiff.items.length > 0,
+    '复评后机器差异仍保留（双轨）');
+
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/submissions/999999/reviews', data: { verdict: 'CORRECT' }
+  }), 404, 'NOT_FOUND_TASK');
+});
+
+test('教学：四维统计 + 典型错误 + 口径回显，导出仅 CSV/PDF，针对性练习草稿（UC-18）', () => {
+  resetTeachingMockState();
   const stats = assertEnvelopeSuccess(resolveMockRequest({ method: 'GET', url: '/teaching/practices/3001/stats' }), 'stats');
   assert.equal(stats.practiceId, 3001);
-  assert.equal(stats.diffSummary.blocking, false, '差异只提示不阻断');
+  assert.equal(stats.classId, 101);
+  assert.equal(stats.declaredConfig.bestAttemptOnly, true, '统计口径须显式回显（BR-80）');
+  assert.equal(typeof stats.declaredConfig.weakThresholdPercent, 'number');
+  const dims = stats.dimensions;
+  assert.equal(dims.participation.denominatorSource, 'CLASS_ROSTER');
+  assert.equal(typeof dims.participation.classStudentCount, 'number');
+  assert.equal(typeof dims.participation.submittedStudentCount, 'number');
+  assert.equal(typeof dims.participation.participationRate, 'number');
+  assert.equal(dims.scoreDistribution.buckets.length, 5, '分数分布 5 个区间');
+  assert.equal(typeof dims.scoreDistribution.reviewedCount, 'number');
+  assert.ok(dims.itemAccuracy.length > 0);
+  assert.equal(typeof dims.itemAccuracy[0].attempts, 'number');
+  assert.ok(dims.knowledgePoints.length > 0);
+  assert.ok(['WEAK', 'OK'].includes(dims.knowledgePoints[0].level));
+  assert.ok(Array.isArray(stats.typicalErrors));
+  assert.equal(stats.granularityHints.blocking, false, '差异度只提示不阻断');
+  assert.equal(stats.granularityHints.thresholdPercent, 10);
+  assert.equal(typeof stats.granularityHints.submittedCount, 'number');
 
   const csv = assertEnvelopeSuccess(resolveMockRequest({
-    method: 'GET',
-    url: '/teaching/practices/3001/stats/export',
-    params: { format: 'CSV' }
+    method: 'GET', url: '/teaching/practices/3001/stats/export', params: { format: 'CSV' }
   }), 'stats export');
   assert.equal(csv.format, 'CSV');
+  assert.equal(typeof csv.content, 'string');
+  assert.match(csv.content, /practiceId,3001/);
+  assert.match(csv.content, /granularityBlocking,false/);
 
-  const badFormat = resolveMockRequest({
-    method: 'GET',
-    url: '/teaching/practices/3001/stats/export',
-    params: { format: 'XML' }
-  });
-  assertEnvelopeFailure(badFormat, 422, 'VALIDATION_UNSUPPORTED_FORMAT');
+  const pdf = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'GET', url: '/teaching/practices/3001/stats/export', params: { format: 'PDF' }
+  }), 'stats export pdf');
+  assert.equal(pdf.format, 'PDF');
+  assert.equal(pdf.contentType, 'application/pdf');
+
+  assertEnvelopeFailure(resolveMockRequest({
+    method: 'GET', url: '/teaching/practices/3001/stats/export', params: { format: 'XML' }
+  }), 422, 'VALIDATION_UNSUPPORTED_FORMAT');
+
+  // 针对性练习（薄弱知识点 → 新练习草稿）
+  const missingTitle = assertEnvelopeFailure(resolveMockRequest({
+    method: 'POST', url: '/teaching/practices/3001/targeted-practices', data: { sourceText: '原文' }
+  }), 422, 'VALIDATION_REQUIRED_FIELD_MISSING');
+  assert.equal(missingTitle.issues[0].field, 'title');
+  const targeted = assertEnvelopeSuccess(resolveMockRequest({
+    method: 'POST',
+    url: '/teaching/practices/3001/targeted-practices',
+    data: { title: '针对性练习：关系类型辨析', sourceText: '针对性练习的临时副本原文。' }
+  }), 'targeted practice');
+  assert.equal(targeted.status, 'DRAFT');
+  assert.equal(targeted.sourcePracticeId, 3001);
+  assert.equal(targeted.items.length, 1);
+  assert.ok(Array.isArray(targeted.targetedKnowledgePointIds));
+  assert.equal(targeted.classId, 101, '针对性练习与来源练习同班级');
 });
 
 /* ------------------------------------------------------------------ 未冻结字段的稳定性 */

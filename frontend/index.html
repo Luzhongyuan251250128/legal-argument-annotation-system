@@ -2910,18 +2910,29 @@
           <p>根据当前工作内容，进入对应的业务工作空间。</p>
         </div>
         <div class="system-choice-grid">
-          <button class="system-choice-card" @click="enterAnnotationSystem">
+          <!-- T18 角色隔离（D-11/D-12、BR-69/BR-73）：无生产角色的教学账号不展示生产系统入口 -->
+          <button v-if="canEnterAnnotationSystem" class="system-choice-card" data-testid="choice-annotation-system"
+            @click="enterAnnotationSystem">
             <span class="system-choice-icon">判</span>
             <strong>裁判文书标注系统</strong>
             <p>创建标注任务，完成命题与关系标注、冲突裁定及结果导出。</p>
             <span class="system-choice-enter">进入标注系统 →</span>
           </button>
-          <button class="system-choice-card teaching-choice" @click="enterTeachingSystem">
+          <button class="system-choice-card teaching-choice" data-testid="choice-teaching-system"
+            @click="enterTeachingSystem">
             <span class="system-choice-icon">教</span>
             <strong>教学支持系统</strong>
             <p>管理教学练习、发布标准样例，并查看学生练习结果与答案差异。</p>
             <span class="system-choice-enter">进入教学系统 →</span>
           </button>
+        </div>
+        <div v-if="!canEnterAnnotationSystem" class="readonly-banner" data-testid="choice-student-only-hint"
+          style="margin-top:14px">
+          <span>🔒</span>
+          <span>
+            当前账号为教学角色（{{ isTeacher ? '教师' : '学生' }}）且无生产角色（任务创建/标注/裁定）：
+            教学角色与生产身份隔离（BR-69），不展示裁判文书标注系统入口；如需参与生产任务请联系管理员分配角色。
+          </span>
         </div>
       </div>
     </section>
@@ -3650,7 +3661,7 @@
                 </template>
                 <template v-else-if="reviewSingleVersion">
                   <span class="tag green">
-                    {{ reviewDiff.versionCount <= 1 ? '只有一份标注结果，直接展示' : '所有标注版本完全一致，按统一结果展示' }} </span>
+                    {{ reviewDiff.versionCount &lt;= 1 ? '只有一份标注结果，直接展示' : '所有标注版本完全一致，按统一结果展示' }} </span>
                 </template>
               </div>
             </div>
@@ -3662,7 +3673,7 @@
               <h3>
                 标注结果 · {{ reviewSingleVersion.annotatorName }}
                 <span class="muted" style="font-size:11px;font-weight:400">
-                  （{{ reviewDiff.versionCount <= 1 ? '仅一份' : '全部一致，取该版本展示' }}） </span>
+                  （{{ reviewDiff.versionCount &lt;= 1 ? '仅一份' : '全部一致，取该版本展示' }}） </span>
               </h3>
               <div class="panel-head-actions">
                 <span class="tag blue">命题 {{ reviewSingleVersion.propositions.length }}</span>
@@ -3974,69 +3985,35 @@
       </main>
     </div>
 
-    <!-- ============ 教学系统 ============ -->
+    <!-- ============ 教学系统（P4 T18：教师练习管理 / 学生作答与差异；与生产系统隔离） ============ -->
     <div v-else-if="screen === 'teaching'" class="shell">
       <header class="top">
         <div class="brand">
           <div class="logo">教</div>
-          <div><b>教学支持系统</b><small>论证结构标注 · 教学与练习</small></div>
+          <div><b>教学支持系统</b><small>论证结构标注 · 教学与练习（角色：{{ isTeacher ? '教师' : '学生' }}）</small></div>
         </div>
         <div class="topright" style="margin-left:auto">
-          <button class="back-button" @click="returnToChoices">← 返回系统选择</button>
+          <button class="back-button" data-testid="teaching-back-to-choice" @click="returnToChoices">← 返回系统选择</button>
           <span class="account-name">{{ profile.displayName }}</span>
         </div>
       </header>
       <main>
         <div class="heading">
           <div>
-            <div class="eyebrow">TEACHING SUPPORT</div>
+            <div class="eyebrow">TEACHING SUPPORT · F6</div>
             <h1>教学练习</h1>
-            <div class="subhead">{{ isTeacher ? '管理练习案例、发布标准样例并查看班级完成情况。' : '完成独立练习，并查看个人标注与标准答案的差异。' }}</div>
+            <div class="subhead">
+              {{ isTeacher
+                ? '组卷并确定标准答案版本，发布/下架练习；查看学生作答的机器差异并复评，查看与导出班级统计。'
+                : '完成本班已发布练习的作答，提交后查看与标准答案的差异（机器只列差异，不判对错）与教师复评结论。' }}
+            </div>
           </div>
-          <div class="heading-actions" v-if="isTeacher">
-            <button class="btn primary" @click="notify('练习已发布（演示）。')">发布练习</button>
+          <div class="heading-actions">
+            <span class="tag blue">教学角色 · {{ isTeacher ? '教师' : '学生' }}</span>
           </div>
         </div>
-        <div class="task-layout">
-          <article v-if="isTeacher" class="panel">
-            <div class="panel-head">
-              <h3>教师视角 · 练习设置</h3><span class="tag blue">教师</span>
-            </div>
-            <div class="panel-body">
-              <div class="doc-row">
-                <div class="doc-icon" style="color:#3767e8;background:#edf2ff">案</div>
-                <div>
-                  <div class="doc-name">练习案例：劳务报酬纠纷</div>
-                  <div class="doc-meta">已配置 10 个标准标注样例</div>
-                </div>
-              </div>
-              <div class="guide-box"><strong>标准答案来源 <span class="tag green">教师标注样例</span></strong>
-                <p>正确率 = 标签一致率 × 70% + 关系一致率 × 30%。</p>
-              </div>
-              <div class="checklist">
-                <div class="check"><i>✓</i><span>练习原文与正式标注数据隔离</span></div>
-                <div class="check"><i>✓</i><span>学生拥有独立入口，可完成命题和关系标注</span></div>
-                <div class="check"><i>✓</i><span>学生仅可查看自己的错项与成绩</span></div>
-              </div>
-            </div>
-          </article>
-          <article v-else class="panel">
-            <div class="panel-head">
-              <h3>学生视角 · 练习结果</h3><span class="tag">学生 · 独立入口</span>
-            </div>
-            <div class="panel-body">
-              <div class="student-text">本院认为，<mark>原告已依约向被告提供劳务</mark>，双方对劳务报酬标准作出明确约定。</div>
-              <div style="margin-top:13px;font-weight:700;font-size:12px">我的标注 vs 标准答案</div>
-              <div class="answer-row"><span>命题 p1 标签</span><span><span class="tag green">我的：SF</span> <span
-                    class="tag green">标准：SF</span></span></div>
-              <div class="answer-row"><span>命题 p2 标签</span><span><span class="tag amber">我的：SF</span> <span
-                    class="tag green">标准：SM-C</span></span></div>
-              <div class="answer-row"><span>关系识别</span><span class="tag amber">少标 1 条 S(p2, p3)</span></div>
-              <div style="display:flex;justify-content:space-between;margin-top:12px"><span
-                  class="muted">练习得分</span><strong style="font-size:20px;color:var(--blue)">82 / 100</strong></div>
-            </div>
-          </article>
-        </div>
+        <teaching-teacher v-if="isTeacher" :current-user="profile" @notify="notify"></teaching-teacher>
+        <teaching-student v-else :current-user="profile" @notify="notify"></teaching-student>
       </main>
     </div>
 
@@ -4181,6 +4158,9 @@
     import GuideManage from './views/GuideManage.js';
     // T17：统一错误提示条（管理员/审计页等旧页直接用全局注册的 error-banner）
     import ErrorBanner from './components/ErrorBanner.js';
+    // P4（T18）教学系统：教师端（练习管理/复评/统计导出）与学生端（作答/差异查看）
+    import TeachingTeacher from './views/TeachingTeacher.js';
+    import TeachingStudent from './views/TeachingStudent.js';
 
     // 快捷登录账号：仅保留系统管理员
     // 其他用户（创建者 / 标注者 / 裁定者）由管理员在「用户管理」中创建或用户自行注册后分配
@@ -4233,6 +4213,10 @@
         const myRoles = computed(() => currentUser.value && currentUser.value.roles ? currentUser.value.roles : []);
         const profile = computed(() => currentUser.value || {});
         const isTeacher = computed(() => currentUser.value && currentUser.value.teachingRole === 'teacher');
+        // T18 角色隔离（D-11/D-12、BR-69/BR-73）：教学角色（teacher/student）与生产四角色隔离，
+        // 无任何生产角色（roles 为空）的教学账号不展示生产系统入口；有生产角色者两套入口并存。
+        const hasProductionRole = computed(() => myRoles.value.length > 0);
+        const canEnterAnnotationSystem = computed(() => hasProductionRole.value);
 
         function roleLabel(roles) {
           if (!roles || !roles.length) return '无权限';
@@ -4322,8 +4306,9 @@
           if (p.canExport) views.push('export');
           if (p.canManageUsers) views.push('user-admin');
           if (p.canManageUsers) views.push('audit-logs');
-          // 指南管理：任意登录用户可读（非 admin 仅 PUBLISHED），写入口仅 admin（403 FORBIDDEN_NOT_GUIDE_ADMIN 兜底）
-          views.push('guide-manage');
+          // 指南管理：有生产角色者可读（非 admin 仅 PUBLISHED），写入口仅 admin（403 FORBIDDEN_NOT_GUIDE_ADMIN 兜底）；
+          // T18：无生产角色的教学账号不进入生产侧视图（学生端无生产入口，BR-69/BR-73）
+          if (hasProductionRole.value) views.push('guide-manage');
           if (p.canAnnotate || p.canAdjudicate) views.push('my-tasks');
           // P2 新工作台（入口由「我的任务」按文书阶段分流；服务端 403 为准）
           if (p.canAnnotate) { views.push('prop-annotate'); views.push('rel-annotate'); }
@@ -4341,8 +4326,9 @@
           if (p.canManageUsers) items.push({ id: 'user-admin', label: '用户管理' });
           if (p.canManageUsers) items.push({ id: 'audit-logs', label: '审计日志' });
           if (p.canAnnotate || p.canAdjudicate) items.push({ id: 'my-tasks', label: '我的任务' });
-          // 指南管理放最后：标注/裁定角色登录后仍优先进入“我的任务”
-          items.push({ id: 'guide-manage', label: '指南管理' });
+          // 指南管理放最后：标注/裁定角色登录后仍优先进入“我的任务”；
+          // T18：无生产角色的教学账号不展示生产侧入口（指南管理属生产侧）
+          if (hasProductionRole.value) items.push({ id: 'guide-manage', label: '指南管理' });
           return items;
         });
 
@@ -4499,6 +4485,11 @@
         }
 
         function enterAnnotationSystem() {
+          // T18：无生产角色的教学账号不进入生产系统（入口已隐藏，此处再兜一次）
+          if (!canEnterAnnotationSystem.value) {
+            notify('当前账号为教学角色且无生产角色，不能进入裁判文书标注系统（BR-69）。');
+            return;
+          }
           screen.value = 'annotation';
           const allowed = navItems.value.map(x => x.id);
           currentView.value = allowed[0] || 'my-tasks';
@@ -6650,6 +6641,11 @@
           if (['annotation', 'choice', 'teaching'].includes(saved.screen)) {
             screen.value = saved.screen;
           }
+          // T18：无生产角色的教学账号即使存有标注系统状态，也只落到教学系统（学生端无生产入口）
+          if (screen.value === 'annotation' && !canEnterAnnotationSystem.value) {
+            screen.value = 'teaching';
+            return;
+          }
           if (screen.value !== 'annotation') return;
 
           // 2. 恢复"当前打开的任务/文书"
@@ -6716,6 +6712,7 @@
         /* ========== 暴露给模板 ========== */
         return {
           demoUsers, myRoles, roleLabel, isTeacher,
+          hasProductionRole, canEnterAnnotationSystem,
           screen, loginForm, loginError, loginErrorHint, loginErrorBizCode, loginErrorTraceId,
           registerMode, registerError, registerForm,
           currentUserId, profile,
@@ -6792,6 +6789,9 @@
     app.component('result-view', ResultView);
     app.component('guide-manage', GuideManage);
     app.component('error-banner', ErrorBanner);
+    // P4（T18）教学系统：教师端与学生端（按 teachingRole 渲染，学生端不展示生产入口）
+    app.component('teaching-teacher', TeachingTeacher);
+    app.component('teaching-student', TeachingStudent);
 
     app.mount('#app');
   </script>

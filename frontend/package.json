@@ -3,9 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "LAAS 论证标注工作台前端（P1–P3 原生 ESM、零构建，CDN Vue 3 + axios；P4 切 Vite）",
+  "description": "LAAS 论证标注工作台前端（P1–P3 原生 ESM、零构建，CDN Vue 3 + axios；P4 起 Vite 构建，产物 frontend/dist）",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
   }
 }

@@ -1,10 +1,11 @@
 /**
- * api/* 单测（T2 验收 + P2 T8/T9/T10/T13 更新 + P3 T15/T16/T19 更新）
+ * api/* 单测（T2 验收 + P2 T8/T9/T10/T13 更新 + P3 T15/T16/T19 更新 + P4 T18 教学更新）
  *
  * - 锁定 `api` 对象的方法集合（P2 已按 spec §4.4 清零旧写方法；P3 清零 P3 读/导出批旧方法并接入
- *   任务级导出、结果只读查阅、指南读写与导出资格授权）；
+ *   任务级导出、结果只读查阅、指南读写与导出资格授权；P4 清零旧 `GET/POST /teaching/practice`
+ *   并接入教学最小集 10 个方法）；
  * - 逐方法对照调用形状（方法名、HTTP 方法、路径、请求体/参数/请求头）；
- * - 回归：P2 写批与 P3 读/导出批已清零的方法必须**不存在**。
+ * - 回归：P2 写批、P3 读/导出批与 P4 旧教学单数路径已清零的方法必须**不存在**。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,8 +43,8 @@ function withFakeHttp() {
   return axios;
 }
 
-/** P3 方法集合（顺序与 `api/index.js` 汇总顺序一致） */
-const P3_METHODS = [
+/** 当前方法集合（P3 集合 60 个 − 旧教学 2 个 + P4 冻结教学 14 个 = 72；顺序与 `api/index.js` 汇总顺序一致） */
+const CURRENT_METHODS = [
   'login', 'logout', 'me', 'register',
   'listUsers', 'updateProfile', 'changePassword', 'deactivateMe',
   'adminListUsers', 'adminSetCreator', 'adminSetCanExport', 'adminAuditLogs', 'adminDeactivateUser',
@@ -58,7 +59,9 @@ const P3_METHODS = [
   'reviseUniquePropositionSet', 'saveRelationAdjudicationDiagram', 'submitExpertReferral',
   'extractReason', 'parseDocument', 'createDocument', 'listDocuments', 'getDocument', 'correctReason',
   'createTaskExport', 'listTaskExports', 'downloadExport', 'getFinalResult',
-  'listPractice', 'publishPractice'
+  'listClasses', 'listPractices', 'createPractice', 'getPractice', 'createAnswerVersion',
+  'publishPractice', 'unpublishPractice', 'archivePractice', 'submitPractice', 'listSubmissions',
+  'reviewSubmission', 'getPracticeStats', 'exportPracticeStats', 'createTargetedPractice'
 ];
 
 /** P2 写批已清零并删除的旧方法（spec §4.4） */
@@ -198,14 +201,70 @@ const CASES = [
   ['downloadExport', [7001], { method: 'GET', url: '/exports/7001/download', config: { responseType: 'blob' } }],
   ['getFinalResult', [3, 9], { method: 'GET', url: '/tasks/3/documents/9/result' }],
 
-  ['listPractice', [], { method: 'GET', url: '/teaching/practice' }],
-  ['publishPractice', [{ title: 't' }], { method: 'POST', url: '/teaching/practice', data: { title: 't' } }]
+  ['listClasses', [], { method: 'GET', url: '/teaching/classes' }],
+  ['listPractices', [{ classId: 101, status: 'PUBLISHED' }],
+    { method: 'GET', url: '/teaching/practices', config: { params: { classId: 101, status: 'PUBLISHED' } } }],
+  ['createPractice', [{ classId: 101, title: '练习一', items: [{ sourceText: '原文' }], maxAttempts: 1 }],
+    {
+      method: 'POST',
+      url: '/teaching/practices',
+      data: { classId: 101, title: '练习一', items: [{ sourceText: '原文' }], maxAttempts: 1 }
+    }],
+  ['getPractice', [3001], { method: 'GET', url: '/teaching/practices/3001' }],
+  ['createAnswerVersion', [3001, { source: 'TEACHER_NEW', items: [{ itemId: 501, propositions: [] }] }],
+    {
+      method: 'POST',
+      url: '/teaching/practices/3001/answer-versions',
+      data: { source: 'TEACHER_NEW', items: [{ itemId: 501, propositions: [] }] }
+    }],
+  ['publishPractice', [3001, {}, 'K9'],
+    {
+      method: 'POST',
+      url: '/teaching/practices/3001/publish',
+      data: { idempotencyKey: 'K9' },
+      headers: { [IDEMPOTENCY_HEADER]: 'K9' }
+    }],
+  ['unpublishPractice', [3001], { method: 'POST', url: '/teaching/practices/3001/unpublish', data: {} }],
+  ['archivePractice', [3001], { method: 'POST', url: '/teaching/practices/3001/archive', data: {} }],
+  ['submitPractice', [3001, { itemId: 501, propositions: [{ propCode: 'p1', start: 0, end: 2, primaryTypeId: 1 }], relations: [], declareNoRelation: true, noRelationReason: '理由理由理由理由理由' }],
+    {
+      method: 'POST',
+      url: '/teaching/practices/3001/submissions',
+      data: {
+        itemId: 501,
+        propositions: [{ propCode: 'p1', start: 0, end: 2, primaryTypeId: 1 }],
+        relations: [],
+        declareNoRelation: true,
+        noRelationReason: '理由理由理由理由理由'
+      }
+    }],
+  ['listSubmissions', [3001], { method: 'GET', url: '/teaching/practices/3001/submissions' }],
+  ['reviewSubmission', [4001, { verdict: 'PARTIAL', score: 80, comment: '机器差异部分成立', itemVerdicts: [{ itemKey: 'PROPOSITION:p1', verdict: 'INCORRECT' }] }],
+    {
+      method: 'POST',
+      url: '/teaching/submissions/4001/reviews',
+      data: { verdict: 'PARTIAL', score: 80, comment: '机器差异部分成立', itemVerdicts: [{ itemKey: 'PROPOSITION:p1', verdict: 'INCORRECT' }] }
+    }],
+  ['getPracticeStats', [3001], { method: 'GET', url: '/teaching/practices/3001/stats' }],
+  ['exportPracticeStats', [3001, 'CSV'],
+    {
+      method: 'GET',
+      url: '/teaching/practices/3001/stats/export',
+      config: { params: { format: 'CSV' }, responseType: 'blob' }
+    }],
+  ['createTargetedPractice', [3001, { title: '针对性练习', sourceText: '原文' }],
+    {
+      method: 'POST',
+      url: '/teaching/practices/3001/targeted-practices',
+      data: { title: '针对性练习', sourceText: '原文' }
+    }]
 ];
 
-test('api 方法集合为 P3 集合（无遗漏、顺序与汇总一致）', () => {
-  assert.equal(API_METHODS.length, P3_METHODS.length);
-  assert.deepEqual(API_METHODS, P3_METHODS);
-  P3_METHODS.forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
+test('api 方法集合为当前集合（P3 60 个 - 旧教学 2 个 + P4 冻结教学 14 个 = 72；无遗漏、顺序与汇总一致）', () => {
+  assert.equal(API_METHODS.length, CURRENT_METHODS.length);
+  assert.equal(CURRENT_METHODS.length, 72, '当前方法集合应为 72 个');
+  assert.deepEqual(API_METHODS, CURRENT_METHODS);
+  CURRENT_METHODS.forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
 });
 
 test('分域模块覆盖全部方法（各模块汇入 api 后无遗漏/覆盖冲突）', () => {
@@ -221,7 +280,7 @@ test('分域模块覆盖全部方法（各模块汇入 api 后无遗漏/覆盖�
     ...Object.keys(exportsApi),
     ...Object.keys(teachingApi)
   ];
-  assert.deepEqual([...grouped].sort(), [...P3_METHODS].sort());
+  assert.deepEqual([...grouped].sort(), [...CURRENT_METHODS].sort());
   assert.equal(new Set(grouped).size, grouped.length, '同一方法名不应出现在两个模块');
 });
 
@@ -252,7 +311,7 @@ test('逐方法调用形状与契约一致（method/url/body/params/headers）',
 
 test('CASES 覆盖全部方法（新增方法必须补调用形状断言）', () => {
   const covered = CASES.map(([name]) => name).sort();
-  assert.deepEqual(covered, [...P3_METHODS].sort());
+  assert.deepEqual(covered, [...CURRENT_METHODS].sort());
 });
 
 test('返回值原样透传（解包由 http.js 负责，api 层不加工）', async () => {
@@ -274,8 +333,39 @@ test('回归：P3 读/导出批已清零的旧方法不得存在（T15/T16，spe
   });
 });
 
+test('回归：旧教学单数路径方法已清零（T18；`GET/POST /teaching/practice` P4 下线，不再调用）', () => {
+  // 旧 `listPractice`（GET /teaching/practice）已删除；`publishPractice` 方法名保留但改为
+  // `POST /teaching/practices/:practiceId/publish`（形状见 CASES），不得再出现旧单数路径。
+  assert.equal(api.listPractice, undefined, 'listPractice 已随旧 /teaching/practice 下线并删除');
+  const urls = CASES.map(([, , expected]) => expected.url);
+  assert.equal(urls.indexOf('/teaching/practice'), -1, '不得再请求 /teaching/practice');
+  assert.equal(urls.some(url => /\/teaching\/practice(\/|$)/.test(url)), false, '不得请求教学单数路径');
+});
+
 test('回归：导出/结果/指南/授权的新路径在 api 层可用（P3 T15/T16/T19）', () => {
   ['createTaskExport', 'listTaskExports', 'downloadExport', 'getFinalResult',
     'createGuide', 'publishGuide', 'upsertElementType', 'disableGuide', 'adminSetCanExport']
     .forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
+});
+
+test('回归：教学冻结 14 端点在 api 层可用（P4 T18；backend-modules §2.2(g)/§10）', () => {
+  ['listClasses', 'listPractices', 'createPractice', 'getPractice', 'createAnswerVersion',
+    'publishPractice', 'unpublishPractice', 'archivePractice', 'submitPractice', 'listSubmissions',
+    'reviewSubmission', 'getPracticeStats', 'exportPracticeStats', 'createTargetedPractice']
+    .forEach(name => assert.equal(typeof api[name], 'function', `${name} 应为函数`));
+});
+
+test('回归：教学契约口径（publish 带幂等键；submit 不带；reviews 载荷用 verdict/itemVerdicts）', () => {
+  const byName = new Map(CASES.map(([name, , expected]) => [name, expected]));
+  assert.equal(byName.get('publishPractice').headers[IDEMPOTENCY_HEADER], 'K9', '发布必须带 Idempotency-Key');
+  assert.equal('idempotencyKey' in byName.get('submitPractice').data, false,
+    '学生作答幂等按内容哈希，不发送 idempotencyKey');
+  assert.equal('headers' in byName.get('submitPractice'), false, '学生作答不带 Idempotency-Key 头');
+  assert.deepEqual(Object.keys(byName.get('reviewSubmission').data).sort(),
+    ['comment', 'itemVerdicts', 'score', 'verdict'], '复评载荷冻结为 verdict/score/comment/itemVerdicts');
+  assert.equal('conclusion' in byName.get('reviewSubmission').data, false, '不再使用旧 conclusion/items 载荷');
+  assert.equal(byName.get('createAnswerVersion').url, '/teaching/practices/3001/answer-versions');
+  assert.equal(byName.get('listClasses').url, '/teaching/classes');
+  assert.equal(byName.get('archivePractice').url, '/teaching/practices/3001/archive');
+  assert.equal(byName.get('createTargetedPractice').url, '/teaching/practices/3001/targeted-practices');
 });
