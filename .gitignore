@@ -7,6 +7,9 @@
 token*.txt
 *secret*
 
+# ---- CodeBuddy 内部资料（不提交智能体/会话配置） ----
+.codebuddy/
+
 # ---- 操作系统 ----
 .DS_Store
 Thumbs.db
